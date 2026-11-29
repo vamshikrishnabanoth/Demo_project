@@ -1575,7 +1575,7 @@ const generateQuestions = async (type, content, count = 5, difficulty = 'Medium'
                     const short = Math.max(0, (sessionInputs.count || generatedCount) - accepted.length);
                     const gateNote = `Quality gate: ${firstPassRejected} of ${generatedCount} generated question${generatedCount === 1 ? '' : 's'} rejected (${describeRejections(gate.rejected)})` +
                         (lmForGate && !lmOptions.replace ? `; ${replacedOk} replaced with validated questions` : '') +
-                        (short > 0 ? `. Delivering ${accepted.length} of ${sessionInputs.count || generatedCount} requested — nothing that failed a check is included${timedOut ? '; the 2-minute limit was reached before more could be proven (generate again to add more)' : ''}.` : '.');
+                        (short > 0 ? `. Delivering ${accepted.length} of ${sessionInputs.count || generatedCount} requested — nothing that failed a check is included${timedOut ? `; the time limit for proving questions was reached after ${Math.round((Date.now() - genStartedAt) / 1000)} s (generate again to add more)` : ''}.` : '.');
                     result.notice = result.notice ? `${result.notice} ${gateNote}` : gateNote;
                     if (short > 0) result.isPartial = true;
                 }

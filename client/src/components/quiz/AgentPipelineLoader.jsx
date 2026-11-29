@@ -6,15 +6,17 @@ import {
     CheckCircle2, Loader2, Sparkles, X, Activity, Cpu, Shield, ArrowRight, Terminal
 } from "lucide-react";
 
+// Plain, true descriptions of what each step does (the old loader showed invented metrics such as
+// "GROUNDED 100%", "TC SCORE 0.94" and "0 AMBIGUITY" that were never measured).
 const PIPELINE_STAGES = [
-    { label: "Ingesting & Analyzing Material",             sub: "Verifying inputs, removing noise, and validating content structure...",     icon: Inbox,       shortLabel: "Input Analysis" },
-    { label: "Packaging Evidence & Knowledge Graph",        sub: "Extracting concepts, key claims, formulas, and artifacts...",              icon: Network,     shortLabel: "Knowledge Graph" },
-    { label: "Assessment Planning & TC Analysis",           sub: "Calibrating depth, cognitive levels, and planning targets...",             icon: Ruler,       shortLabel: "TC Analysis" },
-    { label: "Generating Questions via AI",                 sub: "Formulating evidence-grounded candidate questions from concept graph...",  icon: Zap,         shortLabel: "Generating Questions" },
-    { label: "Validating Options & Deterministic Schema",   sub: "Enforcing 4 distinct options and multi-factor anti-redundancy checks...",  icon: ShieldCheck, shortLabel: "Validating Options" },
-    { label: "Auditing Derivability & Pedagogical Quality", sub: "Auditing 5-tier derivability, student answerability, and distractors...", icon: Search,      shortLabel: "Quality Audit" },
-    { label: "Reviewing Balance & Curriculum Coverage",     sub: "Reviewing cognitive distribution, cluster balance, and curriculum...",     icon: Scale,       shortLabel: "Balance Review" },
-    { label: "Grounding Gate & Final Audit",                sub: "Verifying source evidence citations and assembling final quiz...",         icon: Rocket,      shortLabel: "Final Assembly" },
+    { label: "Reading your material",      sub: "Transcribing and reading what you uploaded",                                   icon: Inbox,       shortLabel: "Reading" },
+    { label: "Understanding the lecture",  sub: "Finding the teaching points and where each one was taught",                    icon: Network,     shortLabel: "Understanding" },
+    { label: "Planning the quiz",          sub: "Choosing points by importance; Easy / Medium / Hard set for this lecture",     icon: Ruler,       shortLabel: "Planning" },
+    { label: "Writing questions",          sub: "Writing one question for each planned point",                                  icon: Zap,         shortLabel: "Writing" },
+    { label: "Checking options",           sub: "Four different options and exactly one answer",                                icon: ShieldCheck, shortLabel: "Options" },
+    { label: "Answering without the key",  sub: "A different model answers each question without seeing the answer",            icon: Search,      shortLabel: "Blind check" },
+    { label: "Proving each answer",        sub: "Finding the lecture line behind each answer, or computing it",                 icon: Scale,       shortLabel: "Proving" },
+    { label: "Preparing your review",      sub: "Questions that passed, with their evidence, for you to confirm",               icon: Rocket,      shortLabel: "Review" },
 ];
 
 const STAGE_MAP = {
@@ -33,62 +35,14 @@ const STAGE_MAP = {
 };
 
 const STAGE_VISUAL_METRICS = [
-    {
-        agent: "DOC INGESTION",
-        cardTitle: "INPUT STREAM",
-        badge1: { icon: Inbox, text: "DOCKET SAFE" },
-        badge2: { icon: Sparkles, text: "NOISE FILTERED" },
-        badge3: { icon: ShieldCheck, text: "STRUCTURE OK" }
-    },
-    {
-        agent: "KNOWLEDGE GRAPH",
-        cardTitle: "EVIDENCE STORE",
-        badge1: { icon: Network, text: "CMA ALIGNED" },
-        badge2: { icon: Sparkles, text: "16 CHUNKS" },
-        badge3: { icon: ShieldCheck, text: "VECTOR EMBED" }
-    },
-    {
-        agent: "AGENT 1 (PLANNER)",
-        cardTitle: "TARGET MATRIX",
-        badge1: { icon: Ruler, text: "TC SCORE 0.94" },
-        badge2: { icon: Sparkles, text: "BLOOM CURVE" },
-        badge3: { icon: ShieldCheck, text: "10 TARGETS" }
-    },
-    {
-        agent: "AGENT 2 (GENERATOR)",
-        cardTitle: "MCQ SYNTHESIS",
-        badge1: { icon: ShieldCheck, text: "GROUNDED 100%" },
-        badge2: { icon: Sparkles, text: "BLOOM: L3/L4" },
-        badge3: { icon: CheckCircle2, text: "4 OPTIONS · 1 KEY" }
-    },
-    {
-        agent: "DETERMINISTIC ENGINE",
-        cardTitle: "SCHEMA VALIDATION",
-        badge1: { icon: ShieldCheck, text: "NO ALL/NONE" },
-        badge2: { icon: Sparkles, text: "JACCARD < 0.70" },
-        badge3: { icon: CheckCircle2, text: "DISTINCT KEYS" }
-    },
-    {
-        agent: "AGENT 3 (CRITIC)",
-        cardTitle: "QUALITY AUDIT",
-        badge1: { icon: Search, text: "5-TIER DERIVABLE" },
-        badge2: { icon: Sparkles, text: "0 AMBIGUITY" },
-        badge3: { icon: ShieldCheck, text: "STANDBY READY" }
-    },
-    {
-        agent: "BALANCE ENGINE",
-        cardTitle: "CURRICULUM REVIEW",
-        badge1: { icon: Scale, text: "KEY ENTROPY 0.99" },
-        badge2: { icon: Sparkles, text: "LENGTH BIAS: 0" },
-        badge3: { icon: CheckCircle2, text: "25% PER OPTION" }
-    },
-    {
-        agent: "GROUNDING GATE",
-        cardTitle: "SEALED ASSESSMENT",
-        badge1: { icon: Rocket, text: "CITATIONS 7-PT" },
-        badge2: { icon: Sparkles, text: "SHA-256 SEAL" },
-        badge3: { icon: ShieldCheck, text: "ZERO-HALLUCINATED" }
-    }
+    { cardTitle: "READING",       badge1: { icon: Inbox, text: "YOUR MATERIAL" },      badge2: { icon: Sparkles, text: "TIMESTAMPS KEPT" },  badge3: { icon: ShieldCheck, text: "ANY FORMAT" } },
+    { cardTitle: "UNDERSTANDING", badge1: { icon: Network, text: "TEACHING POINTS" },  badge2: { icon: Sparkles, text: "WHERE TAUGHT" },     badge3: { icon: ShieldCheck, text: "EXACT QUOTES" } },
+    { cardTitle: "PLANNING",      badge1: { icon: Ruler, text: "BY IMPORTANCE" },      badge2: { icon: Sparkles, text: "THIS LECTURE'S LEVELS" }, badge3: { icon: ShieldCheck, text: "NO REPEATS" } },
+    { cardTitle: "WRITING",       badge1: { icon: ShieldCheck, text: "FROM YOUR LECTURE" }, badge2: { icon: Sparkles, text: "ONE POINT EACH" }, badge3: { icon: CheckCircle2, text: "4 OPTIONS · 1 ANSWER" } },
+    { cardTitle: "CHECKING",      badge1: { icon: ShieldCheck, text: "NO ALL/NONE" },  badge2: { icon: Sparkles, text: "NO LOOK-ALIKES" },   badge3: { icon: CheckCircle2, text: "CONTENT SHOWN" } },
+    { cardTitle: "BLIND CHECK",   badge1: { icon: Search, text: "NO KEY SHOWN" },      badge2: { icon: Sparkles, text: "OTHER MODEL" },      badge3: { icon: ShieldCheck, text: "MUST AGREE" } },
+    { cardTitle: "PROVING",       badge1: { icon: Scale, text: "LECTURE DECIDES" },    badge2: { icon: Sparkles, text: "VALUES COMPUTED" },  badge3: { icon: CheckCircle2, text: "OR REFUSED" } },
+    { cardTitle: "YOUR REVIEW",   badge1: { icon: Rocket, text: "EVIDENCE SHOWN" },    badge2: { icon: Sparkles, text: "YOU CONFIRM" },      badge3: { icon: ShieldCheck, text: "THEN PUBLISH" } }
 ];
 
 function AssessmentSynthesisVisual({ activeStage, currentStage }) {
@@ -161,7 +115,7 @@ function AssessmentSynthesisVisual({ activeStage, currentStage }) {
                 <div className="space-y-1 py-1">
                     <div className="flex items-center justify-between">
                         <span className="text-[8px] font-mono font-bold text-indigo-600 uppercase tracking-wider">
-                            STEM SYNTHESIS
+                            WRITING
                         </span>
                         <span className="text-[8px] font-mono text-slate-400">Q#{activeStage + 1}</span>
                     </div>
@@ -245,8 +199,8 @@ function AssessmentSynthesisVisual({ activeStage, currentStage }) {
 
                 {/* Micro Footer inside Card */}
                 <div className="flex items-center justify-between text-[7px] font-mono text-slate-400 pt-1 border-t border-slate-100">
-                    <span>CARDINALITY: 4/4</span>
-                    <span className="text-emerald-600 font-bold">1 KEY IDENTIFIED</span>
+                    <span>4 OPTIONS</span>
+                    <span className="text-emerald-600 font-bold">ONE ANSWER</span>
                 </div>
             </motion.div>
 
@@ -285,54 +239,14 @@ function AssessmentSynthesisVisual({ activeStage, currentStage }) {
 }
 
 const STAGE_TELEMETRY = [
-    [
-        "Groq Whisper-large-v3 streaming audio frames...",
-        "Docket limits validated: 1/5 docs, 1/1 audio (Safe)",
-        "Coordinate line-clustering parsed slide reading order",
-        "Layout tables detected and converted to Markdown"
-    ],
-    [
-        "StructureAwareChunker: 16 semantic slide boundaries formed",
-        "Sparse BM25 + Dense BGE embeddings vectorized",
-        "Cross-Material Aligner (CMA): 8 multimodal edges created",
-        "PDI Router: Aligned Fusion path selected"
-    ],
-    [
-        "Agent 1 (Assessment Planner) active at T=0.10",
-        "Bloom's taxonomy curve: 30% Recall, 50% Conceptual, 20% Application",
-        "Calibrated target pool: 10 primary targets + 2 reserve items",
-        "Curriculum Topic Coverage (TC) score: 0.94 / 1.00"
-    ],
-    [
-        "Agent 2 (Question Generator): Bounded Concurrency = 2 engaged",
-        "Worker Stream A & B generating question pairs (400ms delay)",
-        "Distractor Engineering: 3 pedagogical distractors per stem",
-        "Prompt injection defense: 0 delimiter escape violations"
-    ],
-    [
-        "Stage 05 Deterministic Pre-Checks in Node.js runtime",
-        "Regex Rule: Verified exactly 4 distinct options per candidate",
-        "Forbidden Phrase Scan: 0 occurrences of 'All/None of the above'",
-        "Jaccard similarity J < 0.70 verified (Execution time: 0.05ms | Cost: $0.00)"
-    ],
-    [
-        "Agent 3 (Adversarial Critic) active at T=0.00",
-        "5-Tier Derivability Gate: Blind-solving candidates from evidence",
-        "Competing Keys Check: 0 questions with ambiguous keys",
-        "Reserve Swapping Module: Hot standby ready"
-    ],
-    [
-        "Evaluating whole-quiz cognitive pacing & fatigue curve",
-        "Option Balancer: Permuting correct keys to target ~25% A/B/C/D",
-        "Longest-option regularizer: Answer length bias neutralized",
-        "Uniform key entropy achieved: 0.998"
-    ],
-    [
-        "Grounding Gate: Stamping 7-point provenance citation ledger",
-        "Slide & audio timestamp hashes linked to explanations",
-        "Quiz state finalized for teacher review at /create-quiz/text",
-        "Ready for Live Room broadcast & Assessment dispatch"
-    ]
+    ["Speech is transcribed with timestamps", "Slides, PDFs and photos keep their page numbers", "Code and terminal sessions are kept as they are"],
+    ["Each teaching point keeps an exact quote", "Slides are linked to the minute they were explained", "Material you uploaded but did not teach is marked"],
+    ["Core points come before side points", "Easy, Medium and Hard are set for this lecture", "A second question on a point must test a different skill"],
+    ["One question per planned point", "Wrong options come from mistakes the lecture warns about", "Questions refer only to what they show"],
+    ["Exactly four different options", "No 'all of the above' or 'none of the above'", "Two options that say the same thing are refused"],
+    ["Another model answers without seeing the key", "If it disagrees, the question is not delivered", "Unclear questions are refused, not guessed"],
+    ["The lecture must decide the answer", "Number and output answers are computed twice", "Anything not proven is replaced or left out"],
+    ["Lecture-backed answers wait for your tick", "Computed answers are marked as computed", "You can replace any question before publishing"]
 ];
 
 function fmtElapsed(secs) {
@@ -377,11 +291,7 @@ export default function AgentPipelineLoader({
     const currentStage = stageList[activeStage];
     const CurrentIcon = currentStage.icon;
 
-    const subLabel = stageLabel && STAGE_MAP[stageLabel] !== undefined
-        ? null
-        : stageLabel && stageLabel !== currentStage.label
-            ? stageLabel.replace(/^.*?\((.*?)\).*$/, "$1") || stageLabel
-            : null;
+    const subLabel = null; // server stage labels are internal; the plain stage text above says what is happening
 
     const renderCard = () => (
         <motion.div
@@ -469,9 +379,9 @@ export default function AgentPipelineLoader({
                         <div>
                             <div className="flex items-end justify-between mb-3">
                                 <div>
-                                    <p className="text-[10px] font-black uppercase tracking-[0.3em] text-slate-400">Pipeline Execution</p>
+                                    <p className="text-[10px] font-black uppercase tracking-[0.3em] text-slate-400">Progress</p>
                                     <h3 className="text-xl sm:text-2xl font-black italic uppercase tracking-tight text-slate-900 mt-0.5">
-                                        Synthesizing Assessment
+                                        Making your quiz
                                     </h3>
                                 </div>
                                 <motion.div
@@ -503,11 +413,11 @@ export default function AgentPipelineLoader({
                             {/* Tags under progress */}
                             <div className="flex flex-wrap items-center gap-2 mt-3">
                                 <div className="px-3 py-1 rounded-full bg-slate-100 border border-slate-200 text-[10px] font-black uppercase tracking-wider text-slate-700">
-                                    Architecture E · Production Frozen
+                                    Each answer is checked before you see it
                                 </div>
                                 {representationMode && (
                                     <div className="px-3 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-[10px] font-black uppercase tracking-wider text-indigo-700">
-                                        Path: {representationMode}
+                                        {representationMode === 'LECTURE_MODEL' ? 'From your lecture' : 'From your material'}
                                     </div>
                                 )}
                             </div>
