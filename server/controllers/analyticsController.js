@@ -313,12 +313,18 @@ exports.getQuizAnalytics = async (req, res) => {
         }));
 
         // 4. Leaderboard (All students)
-        const leaderboard = [...results]
-            .sort((a, b) => b.score - a.score || a.totalTimeTaken - b.totalTimeTaken)
+        // One rank rule everywhere: higher score first, then less time; an exact tie on both shares a rank.
+        const ordered = [...results].sort((a, b) => b.score - a.score || a.totalTimeTaken - b.totalTimeTaken);
+        const rankOf = [];
+        ordered.forEach((r, idx) => {
+            const prev = ordered[idx - 1];
+            rankOf[idx] = (prev && prev.score === r.score && prev.totalTimeTaken === r.totalTimeTaken) ? rankOf[idx - 1] : idx + 1;
+        });
+        const leaderboard = ordered
             .map((r, idx) => ({
                 id: r.studentId,
                 email: r.student?.email || 'N/A',
-                rank: idx + 1,
+                rank: rankOf[idx],
                 username: r.student?.username || 'Unknown',
                 score: r.score,
                 timeTaken: r.totalTimeTaken,

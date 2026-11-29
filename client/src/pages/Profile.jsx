@@ -64,7 +64,7 @@ export default function Profile() {
         { icon: GraduationCap, label: 'Department', value: user?.studentBranch || '—' },
     ] : [
         { icon: User, label: 'Full Name', value: user?.name || user?.username || '—' },
-        { icon: Hash, label: 'Roll Number', value: user?.username || '—' },
+        { icon: Hash, label: 'Username', value: user?.username || '—' },
         { icon: Mail, label: 'Email', value: user?.email || '—' },
         { icon: Shield, label: 'Role', value: (user?.role || '—').toUpperCase() },
         { icon: Activity, label: 'Account Status', value: 'ACTIVE' },
@@ -91,7 +91,7 @@ export default function Profile() {
                     style={{ color: '#0f172a' }}
                 >
                     <ArrowLeft size={16} className="group-hover:-translate-x-1 transition-transform text-[#0f172a]" style={{ color: '#0f172a' }} /> 
-                    <span className="text-[#0f172a] font-black" style={{ color: '#0f172a' }}>BACK TO SYSTEM</span>
+                    <span className="text-[#0f172a] font-black" style={{ color: '#0f172a' }}>BACK TO DASHBOARD</span>
                 </button>
 
                 {/* Profile Header */}
@@ -290,11 +290,6 @@ export default function Profile() {
                             ))}
                         </div>
 
-                        {/* System ID */}
-                        <div className="mt-10 pt-10 border-t border-[var(--border-color)] cursor-not-allowed">
-                            <p className="text-[10px] font-black text-[var(--text-secondary)] uppercase tracking-widest mb-2">System Identifier</p>
-                            <p className="text-[var(--text-secondary)] opacity-40 font-mono text-xs break-all">{user?.id || '—'}</p>
-                        </div>
                     </div>
 
                 </div>

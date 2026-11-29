@@ -1032,7 +1032,7 @@ export default function QuizAnalytics() {
                                 <div className="w-10 h-10 rounded-xl bg-[var(--accent-sand)] border border-[var(--border-color)] flex items-center justify-center text-[var(--text-accent)]">
                                     <Users size={22} />
                                 </div>
-                                <h3 className="text-xl font-black text-[#0f172a] uppercase italic tracking-tighter" style={{ color: '#0f172a' }}>Tactical Memory Map</h3>
+                                <h3 className="text-xl font-black text-[#0f172a] uppercase italic tracking-tighter" style={{ color: '#0f172a' }}>Answers by student</h3>
                             </div>
                             
                             {/* Legend */}
@@ -1071,7 +1071,6 @@ export default function QuizAnalytics() {
                                             </td>
                                             <td className="p-4 text-left">
                                                 <p className="font-black text-[#0f172a] uppercase text-sm" style={{ color: '#0f172a' }}>{student.username}</p>
-                                                <p className="text-[10px] text-[#334155] font-mono mt-0.5" style={{ color: '#334155' }}>{student.id}</p>
                                             </td>
                                             <td className="p-4">
                                                 <div className="flex items-center gap-2 flex-wrap">

@@ -68,17 +68,17 @@ export default function CreateQuizMode() {
                                     AI Creation Studio
                                 </h2>
                                 <p className="text-xs sm:text-sm text-slate-600 font-semibold leading-relaxed">
-                                    Generate complete, grounded assessments automatically from Syllabus Topics, PDF documents, lecture transcripts, or raw text prompts.
+                                    Questions from your lecture recording, slides, PDFs, notes or code, or just a topic you type.
                                 </p>
                             </div>
 
                             {/* Feature highlights */}
                             <div className="space-y-2.5 pt-2 border-t border-slate-100">
                                 {[
-                                    'Multimodal input: Topics, PDFs, Text & Voice',
-                                    'Bloom\'s taxonomy & difficulty calibration (Level 1–5)',
-                                    'Grounded evidence span citations for every question',
-                                    'Automated distractor refinement & sanity checks'
+                                    'Audio, video, slides, PDFs, photos, code or a typed topic',
+                                    'Easy / Medium / Hard measured against your own lecture',
+                                    'Every answer shows the lecture line it comes from, or its computation',
+                                    'You review and confirm before students see it'
                                 ].map((feat, i) => (
                                     <div key={i} className="flex items-center gap-2.5 text-xs font-bold text-slate-700">
                                         <CheckCircle2 size={15} className="text-violet-600 shrink-0" />

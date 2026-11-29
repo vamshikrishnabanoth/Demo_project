@@ -37,7 +37,8 @@ export default function MatchUpArena() {
     // Normalize
     const normalizedQuestions = rawQuestions.map(q => ({
         questionText: q.questionText || '',
-        correctAnswer: q.correctAnswer || ''
+        correctAnswer: q.correctAnswer || '',
+        points: Number(q.points) || 10 // the quiz's own points, so the screen shows what the report saves
     }));
 
     // ── GAME STATES ──────────────────────────────────────────────────────────
@@ -62,6 +63,8 @@ export default function MatchUpArena() {
     
     // Stats tracking
     const [correctMatches, setCorrectMatches] = useState(0);
+    // Per question: the first wrong answer card paired with it (a pair matched on the first try counts as correct).
+    const [missedPairs, setMissedPairs] = useState({});
     const [wrongAttempts, setWrongAttempts] = useState(0);
 
     const [muted, setMuted] = useState(false);
@@ -76,11 +79,12 @@ export default function MatchUpArena() {
         return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
     };
 
-    const baseScore = matches * 100;
-    const accuracyVal = moves > 0 ? Math.round((correctMatches / moves) * 100) : 0;
-    const accuracyBonus = Math.max(0, accuracyVal * 10);
-    const speedBonus = Math.max(0, (240 - timer) * 4);
-    const finalScore = baseScore + accuracyBonus + speedBonus;
+    // One score everywhere: the quiz's own points for the questions matched on the first try, exactly what the
+    // report saves. (The screen used to show game points, e.g. 2408, while the report saved 30.)
+    const pairsInGame = cards.length / 2;
+    const firstTryCorrect = Math.max(0, pairsInGame - Object.keys(missedPairs).length);
+    const finalScore = normalizedQuestions.slice(0, pairsInGame)
+        .reduce((sum, q, i) => sum + (missedPairs[i] === undefined ? (Number(q.points) || 10) : 0), 0);
 
     const completionPercentage = cards.length > 0 ? Math.round((matchedCards.length / cards.length) * 100) : 0;
     const totalPairs = cards.length / 2;
@@ -95,15 +99,19 @@ export default function MatchUpArena() {
                 gameType: 'match_up',
                 correctAnswers: correctMatches,  // number of matched pairs
                 totalQuestions: totalPairs,
-                duration: 240 - timer,           // time elapsed in seconds
+                duration: timer,                 // time elapsed in seconds (the timer counts up)
                 moves: moves,                    // total card flips made
                 sessionId: sessionId
             }).catch(err => console.error('Failed to save score:', err));
 
             if (quizId) {
-                const payloadAnswers = normalizedQuestions.map((q) => ({
-                    selectedOption: q.correctAnswer,
-                    timeTaken: 0
+                // Submit what the student actually did: first-try match = the right answer; a question first paired
+                // with a wrong answer submits that wrong answer; a question not in the grid is unanswered.
+                // (Every answer used to be submitted as correct, so Match-Up always scored 100%.)
+                const perQuestion = Math.round(timer / Math.max(1, totalPairs));
+                const payloadAnswers = normalizedQuestions.map((q, i) => ({
+                    selectedOption: i >= totalPairs ? '' : (missedPairs[i] !== undefined ? missedPairs[i] : q.correctAnswer),
+                    timeTaken: i >= totalPairs ? 0 : perQuestion
                 }));
                 api.post('/quiz/submit', {
                     quizId,
@@ -111,7 +119,7 @@ export default function MatchUpArena() {
                 }).catch(err => console.error('Failed to submit quiz attempt:', err));
             }
         }
-    }, [gameStatus, correctMatches, totalPairs, timer, moves, sessionId, quizId, normalizedQuestions]);
+    }, [gameStatus, correctMatches, totalPairs, timer, moves, sessionId, quizId, normalizedQuestions, missedPairs]);
 
     // ── Synthesized Sound Oscillators (Memory-safe singleton) ───────────────
     const playSound = useCallback((type) => {
@@ -152,14 +160,13 @@ export default function MatchUpArena() {
         // Fetch target pool questions
         let questionPool = [...normalizedQuestions];
         
-        // Fill up to target using fallbacks if the generated pool size is too small
-        if (questionPool.length < pairCount) {
-            const needed = pairCount - questionPool.length;
-            const extra = FALLBACK_QUESTIONS.slice(0, needed);
-            questionPool = [...questionPool, ...extra];
-        } else {
-            questionPool = questionPool.slice(0, pairCount);
+        // Only the quiz's own questions: a 3-question quiz gives a 3-pair grid. Padding with demo questions put
+        // unassigned content (SQL injection, HTTPS, ransomware…) into a teacher's quiz (audit 29 Nov).
+        // The demo set is used only when the page is opened without a quiz.
+        if (!location.state?.questions && questionPool.length < pairCount) {
+            questionPool = [...questionPool, ...FALLBACK_QUESTIONS.slice(0, pairCount - questionPool.length)];
         }
+        questionPool = questionPool.slice(0, pairCount);
 
         // Generate A and B memory cards
         const generatedCards = [];
@@ -199,6 +206,7 @@ export default function MatchUpArena() {
         setMatches(0);
         setTimer(0);
         setCorrectMatches(0);
+        setMissedPairs({});
         setWrongAttempts(0);
         setGameStatus('playing');
         playSound('victory');
@@ -254,7 +262,13 @@ export default function MatchUpArena() {
                 }
 
             } else {
-                // Mismatch
+                // Mismatch: a question card paired with a wrong answer card marks that question as missed.
+                const qCard = card1.type === 'question' ? card1 : (card2.type === 'question' ? card2 : null);
+                const aCard = card1.type === 'answer' ? card1 : (card2.type === 'answer' ? card2 : null);
+                if (qCard && aCard) {
+                    const qIdx = Number(String(qCard.pairId).replace('pair-', ''));
+                    setMissedPairs(prev => (prev[qIdx] !== undefined ? prev : { ...prev, [qIdx]: aCard.text }));
+                }
                 setWrongAttempts(prev => prev + 1);
                 playSound('mismatch');
                 setMismatchedCards([firstIdx, secondIdx]);
@@ -350,7 +364,7 @@ export default function MatchUpArena() {
                                     <h2 className="text-4xl sm:text-5xl font-black italic uppercase tracking-tighter">
                                         <span className="text-white drop-shadow-[0_0_20px_rgba(255,255,255,0.4)]">MATCH-UP</span> <span className="text-purple-400 drop-shadow-[0_0_25px_rgba(168,85,247,0.5)]">ARENA</span>
                                     </h2>
-                                    <p className="text-slate-300 font-bold uppercase tracking-[0.3em] text-xs">Visual Cognitive Terminology Matcher</p>
+                                    <p className="text-slate-300 font-bold uppercase tracking-[0.3em] text-xs">Match each question to its answer</p>
                                 </div>
 
                                 {/* Difficulty selector */}
@@ -375,6 +389,7 @@ export default function MatchUpArena() {
                                         {difficulty === 'easy' && '4x4 Grid (8 pairs / 8 questions)'}
                                         {difficulty === 'medium' && '5x4 Grid (10 pairs / 10 questions)'}
                                         {difficulty === 'hard' && '6x4 Grid (12 pairs / 12 questions)'}
+                                        {location.state?.questions && ` · this quiz has ${normalizedQuestions.length} question${normalizedQuestions.length === 1 ? '' : 's'}, so up to ${normalizedQuestions.length} pairs`}
                                     </p>
                                 </div>
 
@@ -498,7 +513,7 @@ export default function MatchUpArena() {
                             {/* Real-time stats panel (Right 1 column) */}
                             <div className="bg-white/[0.02] backdrop-blur-2xl border border-white/10 rounded-3xl p-6 shadow-xl flex flex-col justify-between">
                                 <div className="border-b border-white/5 pb-4 mb-4">
-                                    <h4 className="font-black text-xs uppercase tracking-widest text-slate-400 text-center">Tactical Matrix Stats</h4>
+                                    <h4 className="font-black text-xs uppercase tracking-widest text-slate-400 text-center">Your progress</h4>
                                 </div>
 
                                 <div className="flex-1 flex flex-col justify-center gap-6">
@@ -518,7 +533,7 @@ export default function MatchUpArena() {
 
                                 <div className="space-y-2 mt-6 border-t border-white/5 pt-4">
                                     <div className="flex justify-between text-[10px] font-black uppercase text-slate-400 px-1">
-                                        <span>Consolidation Rate</span>
+                                        <span>Matched</span>
                                         <span>{completionPercentage}%</span>
                                     </div>
                                     <div className="h-2 bg-white/5 border border-white/10 rounded-full overflow-hidden">
@@ -553,14 +568,14 @@ export default function MatchUpArena() {
 
                                 <div className="space-y-2">
                                     <h2 className="text-3xl sm:text-4xl font-black italic uppercase tracking-tighter" style={{ color: '#c084fc', textShadow: '0 0 30px rgba(168,85,247,0.8), 0 0 60px rgba(168,85,247,0.4)' }}>
-                                        <span className="inline-flex items-center gap-2"><CheckCircle2 size={18} aria-hidden="true" /> Arena Resolved!</span>
+                                        <span className="inline-flex items-center gap-2"><CheckCircle2 size={18} aria-hidden="true" /> All pairs matched</span>
                                     </h2>
-                                    <p className="font-bold uppercase tracking-[0.25em] text-[10px]" style={{ color: '#e2e8f0' }}>All memory matrices paired successfully</p>
+                                    <p className="font-bold uppercase tracking-[0.25em] text-[10px]" style={{ color: '#e2e8f0' }}>{firstTryCorrect} of {pairsInGame} matched on the first try — that is your score</p>
                                 </div>
 
                                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4 max-w-2xl mx-auto my-6">
                                     <div className="p-4 rounded-xl" style={{ background: 'rgba(255,255,255,0.07)', border: '1px solid rgba(255,255,255,0.15)' }}>
-                                        <p className="text-[10px] font-black uppercase tracking-wider mb-1" style={{ color: '#94a3b8' }}>Final Points</p>
+                                        <p className="text-[10px] font-black uppercase tracking-wider mb-1" style={{ color: '#94a3b8' }}>Score</p>
                                         <p className="text-xl font-mono font-black mt-1" style={{ color: '#c084fc' }}>{finalScore} pts</p>
                                     </div>
                                     <div className="p-4 rounded-xl" style={{ background: 'rgba(255,255,255,0.07)', border: '1px solid rgba(255,255,255,0.15)' }}>
@@ -623,8 +638,8 @@ export default function MatchUpArena() {
 
             {/* STATUS ROW footer */}
             <footer className="max-w-7xl mx-auto w-full px-6 flex justify-between items-center border-t border-white/5 pt-4 text-[9px] text-slate-500 font-bold uppercase tracking-widest relative z-50">
-                <span>Match-Up Grid Matrix v1.0.0</span>
-                <span>Active 3D Hardware Deflection Stabilized</span>
+                <span>Match-Up</span>
+                <span></span>
             </footer>
 
         </div>

@@ -594,11 +594,11 @@ const ang = (type, difficulty) => ({ type, difficulty, focus: `${type} ${difficu
     const qs = [torque, sqlErr, invented, order, bs, unblind];
     const proofs = {
       0: { answer: 'D', quote: 'Torque is T = K S E2^2 R2 / (R2^2 + (S X2)^2)', solver: 'function solve(){ const s=0.1,R=2,X=5,K=100; return K*s*R/(R*R+(s*X)**2); }' },
-      1: { answer: 'B', quote: 'A queue is used for level order traversal of a binary tree.' },
-      2: { answer: 'B', quote: 'MySQL returns an error: Invalid use of group function', solver: '' },
-      3: { answer: 'A', quote: 'requests resources in increasing order', solver: '' },
+      1: { answer: 'B', lecture: 'B', quote: 'A queue is used for level order traversal of a binary tree.' },
+      2: { answer: 'B', lecture: 'B', quote: 'MySQL returns an error: Invalid use of group function', solver: '' },
+      3: { answer: 'A', lecture: 'A', quote: 'requests resources in increasing order', solver: '' },
       4: { answer: 'A', quote: 'Binary search halves the search range on every step', solver: 'function solve(){ const a=[10,20,30,40,50]; let lo=0,hi=a.length-1,steps=0; while(lo<=hi){steps++; const m=Math.floor((lo+hi)/2); if(a[m]===30) return steps; if(a[m]<30) lo=m+1; else hi=m-1;} return -1; }' },
-      5: { answer: 'A', quote: 'Binary search halves the search range on every step' }
+      5: { answer: 'A', lecture: 'A', quote: 'Binary search halves the search range on every step' }
     };
     const callJson = async ({ prompt }) => {
       const ids = [...prompt.matchAll(/^Q(\d+)\./gm)].map(m => Number(m[1]));
@@ -679,6 +679,116 @@ const ang = (type, difficulty) => ({ type, difficulty, focus: `${type} ${difficu
     const r = await proveQuestions([q], lmP, { callJson, retryWaitMs: 1, secondSolver: async () => ['function solve(){ const h=3; return [h+1, Math.pow(2,h+1)-1]; }'] });
     assert.strictEqual(r.proven.length, 0, 'the key reproduced by one computation only is not delivered');
     assert(/second independent computation gives \[4,15\]/.test(r.rejected[0].reasons[0]), r.rejected[0].reasons[0]);
+  });
+
+  await test('D47', 'review fixes: sandbox has no host objects, every number must match, literals detected, real answering model reported', async () => {
+    const k = require('../engine/validators/keyProof');
+    assert.strictEqual(k.runSolver('function solve(){ return Math.constructor.constructor("return typeof proc" + "ess")(); }'), 'undefined', 'no path to the host process');
+    assert.deepStrictEqual(k.optionsMatching(15, ['Minimum 4 nodes, maximum 15 nodes', '15 nodes', '16', '7']), [1]);
+    assert.deepStrictEqual(k.optionsMatching(54.44, ['54.44 A', '44.5 A', '60 A', '31.4 A']), [0]);
+    const src = require('fs').readFileSync(require.resolve('../engine/validators/keyProof'), 'utf8');
+    assert(src.includes(String.raw`(?:\\.|(?!\1).)*\1/g`), 'escaped characters inside string literals are skipped');
+    const blind = require('fs').readFileSync(require.resolve('../engine/validators/blindAnswerCheck'), 'utf8');
+    assert(!/split\(\/s\+\/\)/.test(blind), 'whitespace split, not the letter s');
+    assert(/model: meta\.model \|\| models\[0\]/.test(blind), 'the model that actually answered is reported');
+    const router = require('fs').readFileSync(require.resolve('../engine/adapter/llmRouter'), 'utf8');
+    assert(/if \(meta\) \{ meta\.model = currentModel;/.test(router) && /if \(meta\) \{ meta\.model = geminiModelName;/.test(router));
+  });
+
+  await test('D48', 'PROVE: the lecture itself must decide the question for the key (lecture code contradicting the key, or never teaching it, is refused)', async () => {
+    const k = require('../engine/validators/keyProof');
+    // D06 re-run, 28 Nov: "empty context -> the prompt is still sent to the LLM" was proven by a topical quote, while the
+    // lecture's own code returns "no relevant context found" without calling the LLM, far from the planned passage.
+    const filler = Array.from({ length: 400 }, (_, i) => `word${i}`).join(' ');
+    const lmP = { ok: true, units: [], blocks: [
+      { text: 'The retriever returns chunks from the vector store and the prompt combines the context with the question for the LLM.' },
+      { text: filler },
+      { text: 'if not context we return saying that no relevant context found and the LLM is not called with an empty context for the query.' }
+    ] };
+    const opts = ['The instruction prompt is sent to the LLM without retrieved context', 'The LLM waits for the vector store', 'The system returns no relevant context found without calling the LLM', 'The LLM queries raw files'];
+    const q = { question: 'In a RAG system, if the vector database returns empty context for a user query, what happens?', options: opts, correctAnswer: opts[0], blindCheck: { status: 'AGREES' } };
+    const ex = k.excerptsFor(q, lmP, 'The retriever returns chunks from the vector store and the prompt combines the context with the question for the LLM.');
+    assert(ex.some(e => /no relevant context found/.test(e)), 'the far part of the lecture that decides the question is shown to the prover');
+    const prompt = k._buildPrompt([q], lmP);
+    assert(/MORE OF THE LECTURE/.test(prompt) && /"lecture"/.test(prompt), 'the prover is asked which option the lecture establishes');
+    let second = null;
+    const run = (proof) => k.proveQuestions([{ ...q, blindCheck: { status: 'AGREES' } }], lmP, { retryWaitMs: 1, callJson: async () => ({ model: 'stub', data: { proofs: [{ q: 1, ...proof }] } }), secondVerdict: async () => [second] });
+    const quote = 'the prompt combines the context with the question for the LLM';
+    let r = await run({ answer: 'A', lecture: 'C', quote });
+    assert.strictEqual(r.proven.length, 0); assert(/the lecture supports "The system returns no relevant/.test(r.rejected[0].reasons[0]), r.rejected[0].reasons[0]);
+    // NONE goes to a second model family with the same lecture text; both must fail to find it for a refusal.
+    second = { lecture: 'NONE', quote: '' };
+    r = await run({ answer: 'A', lecture: 'NONE', quote });
+    assert.strictEqual(r.proven.length, 0, 'a key the lecture never teaches is not delivered'); assert(/does not decide.*two checkers/.test(r.rejected[0].reasons[0]), r.rejected[0].reasons[0]);
+    second = { lecture: 'C', quote: 'no relevant context found and the LLM is not called' };
+    r = await run({ answer: 'A', lecture: 'NONE', quote });
+    assert.strictEqual(r.proven.length, 0); assert(/second checker/.test(r.rejected[0].reasons[0]));
+    second = { lecture: 'A', quote: 'the system always sends the prompt even when empty' };
+    r = await run({ answer: 'A', lecture: 'NONE', quote });
+    assert.strictEqual(r.proven.length, 0, "the second checker's invented quote fails");
+    second = { lecture: 'A', quote: 'the prompt combines the context with the question for the LLM' };
+    r = await run({ answer: 'A', lecture: 'NONE', quote });
+    assert.strictEqual(r.proven.length, 1, 'a taught key the first prover missed is recovered by the second checker with a verbatim quote');
+    assert(r.proven[0].keyProof.lectureVerdictBy);
+    second = null;
+    r = await run({ answer: 'A', quote });
+    assert.strictEqual(r.proven.length, 0, 'no lecture verdict, no delivery');
+    r = await run({ answer: 'A', lecture: 'A', quote: 'The retriever returns chunks from the vector store' });
+    assert.strictEqual(r.proven.length, 1, 'a verbatim quote in other words than the key is enough once the lecture verdict chose the key');
+    r = await run({ answer: 'A', lecture: 'A', quote: 'the system always sends the prompt even when empty' });
+    assert.strictEqual(r.proven.length, 0, 'an invented quote still fails');
+  });
+
+  await test('D50', 'PROVE: a solve() that returns undefined is refused, not a crash that loses the whole quiz (S13, 28 Nov)', async () => {
+    const k = require('../engine/validators/keyProof');
+    const lmP = { units: [], blocks: [{ text: 'two plus two is four in this class' }] };
+    const q = { question: 'Calculate the value of 2 + 2.', options: ['4', '5', '6', '7'], correctAnswer: '4', blindCheck: { status: 'AGREES' } };
+    const r = await k.proveQuestions([q], lmP, { retryWaitMs: 1, callJson: async () => ({ model: 's', data: { proofs: [{ q: 1, answer: 'A', lecture: 'A', quote: 'two plus two is four', solver: 'function solve(){ let x; for (let i = 0; i < 1; i++) {} return x; }' }] } }) });
+    assert.strictEqual(r.proven.length, 0);
+    assert(/computing it gives undefined/.test(r.rejected[0].reasons[0]), r.rejected[0].reasons[0]);
+  });
+
+  await test('D51', 'closed world + tiers: an invented measured scenario is refused in code; proven keys carry EXECUTED or EVIDENCED (teacher confirms)', async () => {
+    const { closedWorldProblems } = require('../engine/validators/closedWorld');
+    const lmP = { units: [], blocks: [{ text: 'An agentic AI system divides a goal into tasks for a monitoring agent, an advisor agent and an executor agent that send an email.' }] };
+    const opts = ['Single agent, sequential', 'Agentic AI system coordinating three agents, executing tasks in parallel', 'Reactive generative AI', 'Rule-based script'];
+    const d04 = { question: 'Task1: fetch price, latency 3 s, cost $0.01\nTask3: send email, latency 3 s, cost $0.02\nTotal time limit: 5 seconds. Which architecture satisfies both constraints?', options: opts, correctAnswer: opts[1] };
+    assert(/quantities the lecture never used/.test((closedWorldProblems(d04, lmP)[0] || {}).detail || ''), 'D04 defect refused');
+    assert.strictEqual(closedWorldProblems({ question: 'A 4-pole motor runs at 50 Hz with 6% slip. What is the rotor speed?', options: ['1410 RPM', '1500 RPM', '1440 RPM', '960 RPM'], correctAnswer: '1410 RPM' }, lmP).length, 0, 'a computed value question may use new numbers');
+    assert.strictEqual(closedWorldProblems({ question: 'Why does the agent send an email?', options: opts, correctAnswer: opts[1] }, lmP).length, 0);
+    const k = require('../engine/validators/keyProof');
+    const r = await k.proveQuestions([{ question: 'Why does the executor agent send an email?', options: ['To confirm the purchase', 'To monitor prices', 'To advise', 'To train'], correctAnswer: 'To confirm the purchase', blindCheck: { status: 'AGREES' } }], lmP,
+      { retryWaitMs: 1, callJson: async () => ({ model: 's', data: { proofs: [{ q: 1, answer: 'A', lecture: 'A', quote: 'an executor agent that send an email' }] } }) });
+    assert.strictEqual(r.proven.length, 1);
+    assert.deepStrictEqual([r.proven[0].verification.tier, r.proven[0].verification.needsTeacherConfirm], ['EVIDENCED', true]);
+    const r2 = await k.proveQuestions([{ question: 'Calculate the value of 2 + 2.', options: ['4', '5', '6', '7'], correctAnswer: '4', blindCheck: { status: 'AGREES' } }], { units: [], blocks: [{ text: 'two plus two is four' }] },
+      { retryWaitMs: 1, callJson: async () => ({ model: 's', data: { proofs: [{ q: 1, answer: 'A', quote: '', solver: 'function solve(){ return 2 + 2; }' }] } }), secondSolver: async () => ['function solve(){ let s = 0; for (const x of [2, 2]) s += x; return s; }'] });
+    assert.strictEqual(r2.proven.length, 1); assert.strictEqual(r2.proven[0].verification.tier, 'EXECUTED');
+  });
+
+  await test('D49', 'code check: "the following … operations/commands" with nothing shown is incomplete; inline or listed items count as shown', async () => {
+    const g = require('../engine/validators/finalQualityGate');
+    const opts = ['The context is temp2', 'The context is temp1', 'The context is college', 'The context is null'];
+    const flags = (question) => g.deterministicProblems({ question, options: opts, correctAnswer: opts[0], explanation: '' }).map(p => p.detail).join(' ');
+    assert(/does not show them/.test(flags('Trace the active database context after executing the following sequential SQL operations in a single session.')), 'C03 re-run defect');
+    assert(/does not show them/.test(flags('Given the 5-vertex adjacency matrix input, which sequence of edge-weight pairs represents the correct minimum spanning tree output?')), 'S05 fixed-run defect');
+    assert(!/does not show/.test(flags('Given the sorted array [-2, 0, 2, 4], what is the fixed point index?')), 'data written inline');
+    assert(!/does not show/.test(flags('What is the primary purpose of using the built-in array module in Python?')), 'a module, not data');
+    assert(/does not show/.test(flags('Predict the outcome of executing this CREATE TABLE statement for an employee record.')), 'C03 29 Nov defect');
+    const same = g.deterministicProblems({ question: 'After running echo "hello" > a.txt, what is the content of a.txt?', options: ['hello\\n', 'echo "hello"', 'hello', 'txt'], correctAnswer: 'hello\\n', explanation: '' }).map(p => p.detail).join(' ');
+    assert(/say the same thing/.test(same), 'S14 29 Nov defect: "hello\\n" and "hello"');
+    assert(!/does not show/.test(flags("A student runs 'docker ps' and then 'docker ps -a'. Which statement explains the difference between these two commands?")));
+    assert(!/does not show/.test(flags("The following operations execute in order: 1) insert {name:'Charlie'} 2) insert {name:'Dave'}. Which insert fails?")));
+    assert(!/does not show/.test(flags('Consider the following operations:\n1. push 10\n2. push 20\n3. pop\nWhat does peek return?')));
+  });
+
+  await test('D52', 'closed world: an invented text-length limit ("4096 characters") is refused; lengths the lecture used are not', async () => {
+    const { closedWorldProblems } = require('../engine/validators/closedWorld');
+    const lm = { units: [], blocks: [{ text: 'Every embedding model has a fixed context size. We use a chunk size of 1000 characters and an overlap of 200 characters.' }] };
+    const opts = ['It splits the input', 'It embeds it all', 'It raises a context size error', 'It truncates the input'];
+    const d06 = { question: 'Document length: 4097 characters\nEmbedding model max context size: 4096 characters\nChunk size: 1000 characters\nWhat happens if you feed the entire document to the embedding model?', options: opts, correctAnswer: opts[2] };
+    assert(/4097 characters/.test((closedWorldProblems(d06, lm)[0] || {}).detail || ''), 'D06 29 Nov defect refused');
+    assert.strictEqual(closedWorldProblems({ question: 'Why is a chunk size of 1000 characters with 200 characters of overlap used?', options: opts, correctAnswer: opts[0] }, lm).length, 0, 'taught lengths pass');
   });
 
   const failed = results.filter(r => !r.ok);

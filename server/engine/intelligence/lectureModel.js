@@ -31,7 +31,8 @@ const teachingStyle = require('./teachingStyle');
 const hardForms = require('./hardForms');
 const semantic = require('../utils/semanticEmbedder');
 
-const MODEL_VERSION = 'lecture-model-v2.12-r1';
+// v2.13 (29 Nov): topic notes V3 + closed-world reading; above main's v2.12-r1 so live re-reads every lecture once.
+const MODEL_VERSION = 'lecture-model-v2.13';
 // Largest quiz a teacher can request (one setting for server, planner and UI). Default 30: a daily-quiz size.
 const MAX_QUIZ_QUESTIONS = Math.max(1, parseInt(process.env.MAX_QUIZ_QUESTIONS, 10) || 30);
 const CACHE_DIR = path.join(__dirname, '..', '..', 'storage', 'lecture_model_cache');
@@ -1008,7 +1009,7 @@ async function buildLectureModel(opts = {}) {
  * grounded in those notes instead of free-form generation; no teaching score is produced.
  */
 async function buildTopicModel({ topic, forceRefresh = false }) {
-  const key = hashInput(['TOPIC_NOTES_V2', String(topic || '').trim().toLowerCase()]); // v2: non-topics refused
+  const key = hashInput(['TOPIC_NOTES_V3', String(topic || '').trim().toLowerCase()]); // v3: exact implementation details only when certain (S11, 29 Nov: "lists double")
   if (!forceRefresh) {
     const hit = readCache(key);
     if (hit) return { ...hit, cached: true };
@@ -1017,7 +1018,7 @@ async function buildTopicModel({ topic, forceRefresh = false }) {
     systemPrompt: 'You are a university lecturer writing concise, technically correct teaching notes. Return JSON only.',
     prompt: `Write teaching notes for one university class on: "${topic}".
 Cover the standard core of this topic at undergraduate level, in teaching order: key definitions, how the main mechanisms/algorithms work and why, one or two short worked examples (with concrete values, code or commands where the subject uses them), important comparisons, and common edge cases or mistakes.
-Use only well-established textbook facts. 1500-2200 words, plain paragraphs under short headings; code or commands on their own lines.
+Use only well-established textbook facts. State an implementation detail (a growth factor, a default value, an exact error message, a version-specific behaviour) only when you are certain it is exact for the named language or tool; otherwise state the general principle (e.g. "the capacity grows geometrically", not "it doubles"). Questions are graded against these notes, so a confident wrong detail becomes a wrong answer key. 1500-2200 words, plain paragraphs under short headings; code or commands on their own lines.
 First decide whether "${topic}" names an academic subject or topic that a university class could teach (e.g. "Arrays in Python", "SQL joins", "photosynthesis"). Greetings, classroom instructions, chit-chat, requests or opinions are NOT topics.
 If it is not a topic, return {"isTopic": false, "reason": "one short sentence"} and nothing else.
 Otherwise return {"isTopic": true, "title":"short title","notes":"the notes text, with headings on their own lines"}`,

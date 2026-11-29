@@ -46,7 +46,7 @@ const HARD_FORMS = {
   },
   choose_constraints: {
     label: 'Choose under constraints',
-    recipe: 'give a concrete situation with two or three explicit requirements or constraints (sizes, time or memory limits, guarantees needed, costs) and ask which of the taught approaches or settings fits best. The student must check each option\'s taught properties against every constraint; each distractor satisfies some constraints but fails exactly one.'
+    recipe: 'give a concrete situation with two or three explicit requirements that are the TAUGHT properties themselves (e.g. "the data changes every week", "it must run without internet", "no retraining allowed", "the list grows unpredictably") and ask which of the taught approaches or settings fits best. Do NOT invent measured quantities (latencies, costs, memory sizes, time limits) unless those exact numbers are in the lecture: the answer must follow from what was taught, not from arithmetic on invented figures. The student must check each option\'s taught properties against every requirement; each distractor satisfies some requirements but fails exactly one.'
   },
   transfer: {
     label: 'Same idea, new setting',

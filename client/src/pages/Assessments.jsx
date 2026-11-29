@@ -269,7 +269,7 @@ export default function Assessments() {
                         <h1 className="text-hero-fluid font-black text-[#111111] italic uppercase tracking-tighter mb-4">
                             Assessment <span className="text-[var(--text-accent)]">Arena</span>
                         </h1>
-                        <p className="text-[#555555] font-bold uppercase tracking-widest text-[10px]">Select a tactical trial to initiate your progression</p>
+                        <p className="text-[#555555] font-bold uppercase tracking-widest text-[10px]">Quizzes your teachers shared with you. Pick one to start.</p>
                     </div>
                 </div>
 
@@ -398,7 +398,7 @@ export default function Assessments() {
                                                         )}
                                                         {(!quiz.gameType || quiz.gameType === 'standard') && (
                                                             <span className="px-3 py-1 text-[8px] font-black uppercase tracking-wider rounded-full bg-slate-500/10 border border-slate-500/30 text-slate-700 flex items-center gap-1">
-                                                                <FileText size={12} aria-hidden="true" /> STANDARD MODE
+                                                                <FileText size={12} aria-hidden="true" /> YOU PICK THE GAME
                                                             </span>
                                                         )}
                                                         {quiz.isLocked && (
@@ -413,7 +413,7 @@ export default function Assessments() {
                                                         )}
                                                         {quiz.wasLiveCompleted && (
                                                             <span className="inline-flex items-center whitespace-nowrap px-3 py-1.5 text-[9px] leading-none font-black uppercase tracking-[0.08em] rounded-full bg-blue-100 border border-blue-400 text-blue-800 opacity-100 shadow-sm">
-                                                                LIVE COMPLETED
+                                                                PLAYED LIVE · PRACTICE AGAIN
                                                             </span>
                                                         )}
                                                         {quiz.isAttempted && !quiz.wasLiveCompleted && (

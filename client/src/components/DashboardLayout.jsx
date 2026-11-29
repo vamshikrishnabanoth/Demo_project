@@ -1,4 +1,4 @@
-import React, { useContext, useState } from 'react';
+import React, { useContext, useState, useEffect } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import AuthContext from '../context/AuthContext';
@@ -66,6 +66,17 @@ export default function DashboardLayout({ children, role }) {
     const location  = useLocation();
     const navigate  = useNavigate();
     const [mobileOpen, setMobileOpen] = useState(false);
+    // The mobile menu links to a teacher's running live quiz. It was used here without being defined, so opening the
+    // menu crashed the page ("activeLiveQuiz is not defined", live site 29 Nov).
+    const [activeLiveQuiz, setActiveLiveQuiz] = useState(null);
+    useEffect(() => {
+        if (role !== 'teacher') return;
+        let cancelled = false;
+        api.get('/quiz/live/active-teacher')
+            .then(res => { if (!cancelled && res.data?.activeQuiz) setActiveLiveQuiz(res.data.activeQuiz); })
+            .catch(() => {});
+        return () => { cancelled = true; };
+    }, [role]);
     // Breakpoint shifted to 1024px (lg) to provide spacious vertical nav for tablets
     const isSmallScreen = useMediaQuery('(max-width: 1023px)');
 
