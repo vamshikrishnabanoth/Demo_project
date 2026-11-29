@@ -18,6 +18,7 @@ import {
 } from 'recharts';
 import toast from 'react-hot-toast';
 import api from '../utils/api';
+import socket from '../utils/socket';
 import DashboardLayout from '../components/DashboardLayout';
 import CustomSelect from '../components/admin/CustomSelect';
 import { showConfirm, showSuccess } from '../utils/alerts';
@@ -111,6 +112,10 @@ function ActivityRow({ item }) {
     };
 
     const actionText = item.action ? item.action.replace(/_/g, ' ') : 'System Action';
+    // The log stores the entity type ("User") as target and the account in details; show who was affected.
+    let details = item.details;
+    if (typeof details === 'string') { try { details = JSON.parse(details); } catch { details = null; } }
+    const who = (details && (details.username || details.name || details.email)) || (item.target && !/^(user|quiz|student|teacher|admin)$/i.test(item.target) ? item.target : null);
 
     return (
         <div className="flex items-center justify-between py-3.5 px-4 rounded-2xl bg-slate-50 border-2 border-slate-200">
@@ -120,7 +125,7 @@ function ActivityRow({ item }) {
                 </div>
                 <div className="min-w-0">
                     <p className="text-xs font-black text-[#0f172a] truncate uppercase italic tracking-tight">
-                        {item.target ? `${actionText}: ${item.target}` : actionText}
+                        {who ? `${actionText}: ${who}` : actionText}
                     </p>
                     <p className="text-xs text-slate-600 font-bold">By {item.adminName || 'Admin'}</p>
                 </div>
@@ -150,7 +155,7 @@ function AdminOverviewTab({ stats, loadingStats, refreshStats, setActiveTab }) {
                             className="admin-stat-card p-5 sm:p-6 cursor-pointer flex flex-col justify-between"
                         >
                             <div className="flex items-center justify-between gap-3">
-                                <span className="admin-pill bg-slate-100 text-slate-800 border-slate-200">Total Entities</span>
+                                <span className="admin-pill bg-slate-100 text-slate-800 border-slate-200">All users</span>
                                 <div className="p-3 rounded-2xl bg-slate-100 text-slate-700 border border-slate-200 shadow-sm">
                                     <Users size={20} />
                                 </div>
@@ -173,7 +178,7 @@ function AdminOverviewTab({ stats, loadingStats, refreshStats, setActiveTab }) {
                             </div>
                             <div className="mt-5">
                                 <h2 className="text-3xl sm:text-4xl font-black text-slate-900 italic tracking-tight"><AnimatedCount value={stats.students} /></h2>
-                                <p className="mt-2 text-[11px] font-bold uppercase tracking-[0.12em] text-slate-500">Enrolled Degree Candidates</p>
+                                <p className="mt-2 text-[11px] font-bold uppercase tracking-[0.12em] text-slate-500">Students</p>
                             </div>
                         </div>
 
@@ -189,7 +194,7 @@ function AdminOverviewTab({ stats, loadingStats, refreshStats, setActiveTab }) {
                             </div>
                             <div className="mt-5">
                                 <h2 className="text-3xl sm:text-4xl font-black text-slate-900 italic tracking-tight"><AnimatedCount value={stats.teachers} /></h2>
-                                <p className="mt-2 text-[11px] font-bold uppercase tracking-[0.12em] text-slate-500">Academic & Technical Staff</p>
+                                <p className="mt-2 text-[11px] font-bold uppercase tracking-[0.12em] text-slate-500">Teaching staff</p>
                             </div>
                         </div>
 
@@ -205,7 +210,7 @@ function AdminOverviewTab({ stats, loadingStats, refreshStats, setActiveTab }) {
                             </div>
                             <div className="mt-5">
                                 <h2 className="text-3xl sm:text-4xl font-black text-slate-900 italic tracking-tight"><AnimatedCount value={stats.admins} /></h2>
-                                <p className="mt-2 text-[11px] font-bold uppercase tracking-[0.12em] text-slate-500">Super Administrators</p>
+                                <p className="mt-2 text-[11px] font-bold uppercase tracking-[0.12em] text-slate-500">Administrators</p>
                             </div>
                         </div>
                     </>
@@ -252,6 +257,17 @@ function AdminOverviewTab({ stats, loadingStats, refreshStats, setActiveTab }) {
                             <div className="text-xs font-black text-slate-500 uppercase tracking-wider">No branch data recorded</div>
                         )}
                     </div>
+                    {/* Legend: the donut had no labels, so the colours could not be read (audit 29 Nov). */}
+                    {stats.charts?.branchDistribution?.length > 0 && (
+                        <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 justify-center">
+                            {stats.charts.branchDistribution.map((entry, index) => (
+                                <span key={`leg-${index}`} className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700">
+                                    <span className="w-2.5 h-2.5 rounded-full" style={{ background: PIE_COLORS[index % PIE_COLORS.length] }} />
+                                    {entry.name} · {entry.value}
+                                </span>
+                            ))}
+                        </div>
+                    )}
                 </div>
 
                 <div className="p-8 rounded-3xl bg-white border-2 border-slate-200 shadow-sm">
@@ -306,8 +322,8 @@ function AdminOverviewTab({ stats, loadingStats, refreshStats, setActiveTab }) {
                                 <Activity size={20} />
                             </div>
                             <div>
-                                <h3 className="text-lg font-black text-[#0f172a] uppercase italic tracking-tight">System Audit Trail</h3>
-                                <p className="text-xs font-bold text-slate-600">Real-Time Administrative Operations Log</p>
+                                <h3 className="text-lg font-black text-[#0f172a] uppercase italic tracking-tight">Recent admin activity</h3>
+                                <p className="text-xs font-bold text-slate-600">Who changed which account, and when</p>
                             </div>
                         </div>
                     </div>
@@ -328,15 +344,15 @@ function AdminOverviewTab({ stats, loadingStats, refreshStats, setActiveTab }) {
                             </div>
                             <div>
                                 <h3 className="text-lg font-black text-[#0f172a] uppercase italic tracking-tight">System Status</h3>
-                                <p className="text-xs font-bold text-slate-600">Infrastructure Integrity</p>
+                                <p className="text-xs font-bold text-slate-600">Checked when this page loads</p>
                             </div>
                         </div>
                     </div>
                     <div className="space-y-3.5">
-                        <HealthStatusCard icon={Database} title="PostgreSQL Database" statusText="Operational" subtext="Prisma ORM Managed" isOnline={true} />
-                        <HealthStatusCard icon={Wifi} title="WebSocket Gateway" statusText="Connected" subtext="Socket.io Real-Time" isOnline={true} />
-                        <HealthStatusCard icon={Lock} title="JWT Auth Engine" statusText="Active" subtext="Session Tokens Guarded" isOnline={true} />
-                        <HealthStatusCard icon={Zap} title="Active Sessions" statusText={`${stats.onlineNow || 0} Online`} subtext="Connected Live Users" isOnline={true} />
+                        {/* Real state only: these cards were hard-coded "Operational / Connected / Active" (audit 29 Nov). */}
+                        <HealthStatusCard icon={Database} title="Database" statusText={!loadingStats && stats && stats.totalUsers !== undefined ? 'Working' : 'Not reachable'} subtext="These numbers were loaded from it just now" isOnline={!loadingStats && !!stats && stats.totalUsers !== undefined} />
+                        <HealthStatusCard icon={Wifi} title="Live connection" statusText={socket.connected ? 'Connected' : 'Disconnected'} subtext="Used by live quizzes" isOnline={socket.connected} />
+                        <HealthStatusCard icon={Zap} title="Online now" statusText={`${stats.onlineNow || 0} online`} subtext="Users connected right now" isOnline={true} />
                     </div>
                 </div>
             </div>
@@ -1442,15 +1458,21 @@ export default function AdminDashboard() {
                 {/* Clean High-Contrast Header Card */}
                 <div className="bg-white border-2 border-slate-200 rounded-3xl p-6 sm:p-8 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-6">
                     <div className="space-y-1.5">
-                        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 border-2 border-emerald-300 text-emerald-900 text-xs font-black uppercase tracking-wider">
-                            <span className="w-2 h-2 rounded-full bg-emerald-600 animate-pulse" />
-                            System Operational
-                        </div>
+                        {(() => {
+                            // Real state: green only when the dashboard data actually loaded (was always "System Operational").
+                            const ok = !loadingStats && stats && stats.totalUsers !== undefined;
+                            return (
+                                <div className={`inline-flex items-center gap-2 px-3 py-1 rounded-full border-2 text-xs font-black uppercase tracking-wider ${ok ? 'bg-emerald-50 border-emerald-300 text-emerald-900' : 'bg-amber-50 border-amber-300 text-amber-900'}`}>
+                                    <span className={`w-2 h-2 rounded-full ${ok ? 'bg-emerald-600' : 'bg-amber-500'} animate-pulse`} />
+                                    {loadingStats ? 'Loading…' : ok ? 'Server working' : 'Server not reachable'}
+                                </div>
+                            );
+                        })()}
                         <h1 className="text-3xl sm:text-4xl font-black text-[#0f172a] uppercase italic tracking-tight">
                             {getGreeting()}, <span className="text-[var(--text-accent)]">{user?.name || user?.username || 'Administrator'}</span>
                         </h1>
                         <p className="text-slate-700 font-bold text-xs sm:text-sm">
-                            Admin Command Center — Real-Time Directory & Enterprise Controls
+                            Users, classes and activity
                         </p>
                     </div>
 

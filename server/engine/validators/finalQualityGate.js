@@ -78,7 +78,23 @@ function deterministicProblems(q) {
   // Questions of a code-type plan that ask about data or concepts (e.g. "given the data set …") are not affected.
   const type = q.lectureSource && q.lectureSource.questionType;
   const stem = stemOf(q);
-  const talksAboutCode = /\b(?:this|the following|given(?:\s+the)?|the provided|the given|the shown|the above|the below|above|below)\s+(?:(?:python|java|c\+\+|c|javascript|sql|bash|shell|pytorch|docker|dockerfile|yaml|json|html|css|terminal|mysql)\s+)?(?:[\w-]+\s+){0,2}(?:code|program|snippet|fragment|script|dockerfile|loop|function|command|query|method)\b|\bwhat (?:does|will) (?:the|this) (?:code|program|loop|statement|command|query) (?:print|output|return|display)|\bcondition\s+['"`]?[a-z_]\w*\s*(?:[<>=!]=?|>=|<=)|\bwhat is printed\b|\boutput of\b/i.test(stem);
+  const talksAboutCode = /\b(?:this|the following|given(?:\s+the)?|the provided|the given|the shown|the above|the below|above|below)\s+(?:(?:python|java|c\+\+|c|javascript|sql|bash|shell|pytorch|docker|dockerfile|yaml|json|html|css|terminal|mysql)\s+)?(?:[\w-]+\s+){0,2}(?:code|program|snippet|fragment|script|dockerfile|loop|function|command|query|method)\b|\bwhat (?:does|will) (?:the|this) (?:code|program|loop|statement|command|query) (?:print|output|return|display)|\bcondition\s+['"`]?[a-z_]\w*\s*(?:[<>=!]=?|>=|<=)|\bwhat is printed\b|\boutput of\b/i.test(stem)
+    // "Predict the outcome of executing this CREATE TABLE statement" with no statement (C03, 29 Nov).
+    || /\b(?:this|the following|the given|the above|the provided)\s+(?:(?:sql|mysql)\s+)?(?:create|select|insert|update|delete|alter|drop|join)(?:\s+(?:table|database|into))?\s+(?:statement|query|command|clause)\b/i.test(stem)
+    // "Which function call creates the FAISS vector store in the code snippet?" with no snippet (D06, 29 Nov).
+    || /\b(?:in|from|of) the (?:code\s+)?(?:snippet|code fragment|code sample|code example|script)\b/i.test(stem);
+  // "Trace … after executing the following sequential SQL operations." with nothing after it (C03, 28 Nov re-run).
+  // "The following commands / operations / steps" always points at text that must follow; a stem that is one line
+  // shows none (numbered steps, a pasted command or a code block put more lines in the stem).
+  // Inline content counts as shown: quoted commands ('docker ps'), numbered items ("1) insert {…}"), code characters.
+  // Also "Given the 5-vertex adjacency matrix input, which …" with no matrix (S05, 28 Nov): data a student must read.
+  const followingRef = stem.match(/\b(?:the following|the above|the below)\s+(?:[\w-]+\s+){0,3}(?:commands|queries|statements|operations|instructions|lines|steps|snippets|scripts)\b/i)
+    || (!/[\d[\]{}]/.test(stem.replace(/\b\d+-(?:vertex|node|bit|element|row|column)\b/gi, ''))
+      && stem.match(/\b(?:given|using) the (?:[\w-]+\s+){0,3}(?:matrix|table|graph|array|dataset|data set|adjacency list|grid|truth table|schema|input data)(?: input)?\b(?!\s*(?:module|library|class|type|data structure|method|function))/i));
+  if (followingRef && !/\n\s*\S|\s\|\s|```|`[^`]+`/.test(stem.trim())
+    && !/['"`{}();=<>]|\b\d[.)]\s|\$\s/.test(stem)) {
+    problems.push({ code: 'COMPLETENESS', detail: 'It refers to "the following" commands or operations but does not show them.' });
+  }
   if (CODE_TYPES.has(type) || talksAboutCode) {
     const showsCode = /```|`[^`]+`|\n\s*\S.*[;{}()=<>\[\]]|^\s*(?:\$|>>>|#include|for\s*\(|while\s*\(|if\s*\(|int\s|def\s|print)|^\s*(?:FROM|RUN|COPY|ADD|WORKDIR|CMD|ENTRYPOINT|ENV|EXPOSE|SELECT|INSERT|CREATE|UPDATE|DELETE|ALTER|DROP|mysql>|docker|git|pip|npm|kubectl)\s+\S/m.test(stem);
     if (talksAboutCode && !showsCode) problems.push({ code: 'COMPLETENESS', detail: 'It refers to code but does not show the code.' });
@@ -97,6 +113,19 @@ function deterministicProblems(q) {
   // Options written into the question text as well ("… A. … B. … C. …") show the answers twice and break shuffling.
   const listsOptions = /(?:^|\s)\(?A[.)]\s+\S[\s\S]*?\s\(?B[.)]\s+\S[\s\S]*?\s\(?C[.)]\s+\S/.test(stem);
   if (listsOptions) problems.push({ code: 'FORMAT', detail: 'The options are also written inside the question text.' });
+  // Two options that say the same thing once quotes, escapes ("\n"), spacing, case and a final full stop are ignored
+  // (S14, 29 Nov: key "hello\n", distractor "hello" — a student who answers "hello" is right).
+  {
+    const same = (o) => String(o || '').toLowerCase().replace(/\\[ntr]/g, '').replace(/["'`“”‘’]/g, '').replace(/[.\s]+$/g, '').replace(/\s+/g, ' ').trim();
+    const opts = Array.isArray(q.options) ? q.options : [];
+    const seen = new Map();
+    for (const o of opts) {
+      const k = same(o);
+      if (!k) continue;
+      if (seen.has(k)) { problems.push({ code: 'SINGLE_ANSWER', detail: `Two options say the same thing ("${String(seen.get(k)).slice(0, 40)}" and "${String(o).slice(0, 40)}").` }); break; }
+      seen.set(k, o);
+    }
+  }
   // An option that labels itself ("… (correct rank-based behaviour)", "(the bug)") tells the student which one it is.
   const selfLabel = /\((?:[^)]*\b(?:correct|incorrect|wrong|right answer|the bug|buggy|standard (?:behaviou?r|approach|implementation)|recommended|expected behaviou?r)\b[^)]*)\)\s*$/i;
   if (opts.some(o => selfLabel.test(o))) problems.push({ code: 'CLUES', detail: 'An option labels itself as correct, standard or wrong, which gives the answer away.' });

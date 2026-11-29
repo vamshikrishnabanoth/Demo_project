@@ -8,6 +8,11 @@ if (typeof globalThis.File === 'undefined') {
 
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '.env') });
+// Model roles as tested (writer and checkers from different families); see config/modelRoles.js.
+{
+    const { applied } = require('./config/modelRoles').applyModelRoles();
+    console.log(`[ModelRoles] ${applied ? 'tested assignment' : 'from .env (MODEL_ROLES_FROM_ENV=1)'}: writer ${process.env.AGENT2_MODEL}, critic ${process.env.AGENT3_MODEL}, blind ${process.env.BLIND_CHECK_MODELS}`);
+}
 
 // Strict production security guards
 if (!process.env.JWT_SECRET) {

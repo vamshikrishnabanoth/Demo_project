@@ -35,7 +35,11 @@ export function cleanQuizTitle(title) {
     // 4. Strip surrounding quotation marks ("..." or '...')
     cleaned = cleaned.replace(/^["'\u201c\u201d]+|["'\u201c\u201d]+$/g, '');
 
-    // 5. Trim leading/trailing whitespace
+    // 5. A title that is an uploaded file name ("UNIT-2_GIT COMMANDS.mp3", "notes.docx.pdf"): drop the extensions
+    //    and underscores so it reads as a title.
+    cleaned = cleaned.replace(/(\.(pdf|docx?|pptx?|txt|md|mp3|mp4|m4a|wav|webm|ogg|mov|mkv|png|jpe?g))+$/i, '').replace(/_+/g, ' ').replace(/\s{2,}/g, ' ');
+
+    // 6. Trim leading/trailing whitespace
     cleaned = cleaned.trim();
 
     return cleaned || 'Untitled Quiz';

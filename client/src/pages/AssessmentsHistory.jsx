@@ -136,7 +136,7 @@ const AssessmentsHistory = () => {
     });
     const history = historyData || [];
     const formatTime = (date) => {
-        if (!date) return '00:00:00 XX';
+        if (!date) return '—';
         return new Date(date).toLocaleTimeString('en-US', { 
             hour: '2-digit', 
             minute: '2-digit', 
@@ -192,12 +192,11 @@ const AssessmentsHistory = () => {
                             </motion.div>
                             
                             <h1 className="type-page-title font-black text-[var(--text-primary)] italic uppercase">
-                                Quiz History <br />
-                                <span className="text-[var(--text-accent)]">&amp; Yields</span>
+                                Quiz <span className="text-[var(--text-accent)]">History</span>
                             </h1>
                             
                             <p className="text-sm font-medium text-[var(--text-secondary)] max-w-xl leading-relaxed">
-                                A comprehensive repository of your tactical evolution and performance yields. Every session analyzed for your academic progression.
+                                Every quiz you played, with your score, rank and a review of each question.
                             </p>
                         </div>
 

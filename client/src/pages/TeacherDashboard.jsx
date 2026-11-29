@@ -77,7 +77,7 @@ export default function TeacherDashboard() {
                 <div className="space-y-4">
                     <div className="flex items-center gap-2.5 px-2">
                         <Cpu className="text-[var(--text-accent)]" size={18} />
-                        <h2 className="text-xs font-black uppercase tracking-widest text-[#334155]">Universal AI Assessment Engine</h2>
+                        <h2 className="text-xs font-black uppercase tracking-widest text-[#334155]">Create a quiz</h2>
                     </div>
 
                     <div className="bg-gradient-to-br from-white via-slate-50 to-[var(--accent-sand)]/50 border-2 border-[var(--border-color)] rounded-[2.5rem] p-8 sm:p-10 shadow-md flex flex-col md:flex-row items-start md:items-center justify-between gap-8 relative overflow-hidden">
@@ -87,16 +87,16 @@ export default function TeacherDashboard() {
                                     <Sparkles size={26} className="!text-white" style={{ color: '#ffffff', stroke: '#ffffff' }} />
                                 </div>
                                 <span className="px-4 py-1.5 rounded-full text-[10px] font-black uppercase tracking-widest bg-[var(--accent-sand)] text-[var(--text-accent)] border border-[var(--border-color)]">
-                                    All-In-One Multimodal Input Studio
+                                    From your lecture
                                 </span>
                             </div>
 
                             <div className="space-y-2">
                                 <h3 className="text-2xl sm:text-3xl font-black text-[#0f172a] italic tracking-tight" style={{ color: '#0f172a' }}>
-                                    Universal <span className="text-[var(--text-accent)]">AI Quiz Creator</span>
+                                    Quiz from your <span className="text-[var(--text-accent)]">lecture</span>
                                 </h3>
                                 <p className="text-sm font-bold text-[#334155] leading-relaxed" style={{ color: '#334155' }}>
-                                    Generate comprehensive assessments from any input format — Syllabus Topics, PDF Documents, Raw Text Prompts, Voice Recordings, or Video Content.
+                                    Record or upload today's class (audio, video, slides, PDFs, notes or code), or type what you taught. You get questions checked against your lecture, ready to review and play.
                                 </p>
                             </div>
 

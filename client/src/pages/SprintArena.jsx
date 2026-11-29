@@ -9,6 +9,7 @@ import confetti from 'canvas-confetti';
 import api from '../utils/api';
 import FormattedQuestionText, { FormattedOptionText } from '../components/quiz/FormattedQuestionText';
 import { playSoundEffect } from '../utils/soundEffects';
+import { sprintBudget } from '../utils/gameFit';
 
 const FALLBACK_QUESTIONS = [
     {
@@ -107,12 +108,17 @@ export default function SprintArena() {
     const topicTitle = location.state?.title || 'System Core Matrix';
 
     // Normalize
-    const questions = rawQuestions.slice(0, 10).map((q) => ({
+    // Every question of the quiz (a 10-question cap dropped the rest of longer assignments).
+    const questions = rawQuestions.map((q) => ({
         questionText: q.questionText || '',
         options: Array.isArray(q.options) ? q.options : ['Option A', 'Option B', 'Option C', 'Option D'],
         correctAnswer: q.correctAnswer || '',
-        explanation: q.explanation || 'No concept description supplied.'
+        explanation: q.explanation || 'No concept description supplied.',
+        points: Number(q.points) || 10 // the quiz's own points (dropped before, so every answer showed 10)
     }));
+    // Starting clock from the reading time of the items (was a fixed 45 s for a 6-word recall item and a code trace alike).
+    const BUDGET = sprintBudget(questions);
+    const CAP = Math.max(60, BUDGET);
 
     // ── GAME STATE ───────────────────────────────────────────────────────────
     const [gameStatus, setGameStatus] = useState('start'); // 'start' | 'playing' | 'gameover'
@@ -120,8 +126,13 @@ export default function SprintArena() {
         return crypto.randomUUID ? crypto.randomUUID() : (Math.random().toString(36).substring(2, 15) + Date.now().toString(36));
     });
     const hasSubmitted = useRef(false);
+    const startedAtRef = useRef(Date.now());
+    // Seconds spent on each question (all games used to save 0, so the report showed 0 s per question).
+    const shownAtRef = useRef(Date.now());
+    const answerTimesRef = useRef({});
     const [currentQuestion, setCurrentQuestion] = useState(0);
-    const [timer, setTimer] = useState(45); // Starts at 45 seconds
+    useEffect(() => { shownAtRef.current = Date.now(); }, [currentQuestion]);
+    const [timer, setTimer] = useState(BUDGET);
     const [score, setScore] = useState(0);
 
     const [correctAnswers, setCorrectAnswers] = useState(0);
@@ -155,15 +166,16 @@ export default function SprintArena() {
                 gameType: 'sprint_arena',
                 correctAnswers: correctAnswers,
                 totalQuestions: correctAnswers + wrongAnswers,
-                duration: Math.round(60 - timer), // time elapsed in seconds
+                duration: Math.round((Date.now() - startedAtRef.current) / 1000), // real seconds played
                 wrongAnswers: wrongAnswers,
                 sessionId: sessionId
             }).catch(err => console.error('Failed to save score:', err));
 
             if (quizId) {
                 const payloadAnswers = questions.map((q, idx) => ({
-                    selectedOption: userAnswers[idx] || (idx < correctAnswers ? q.correctAnswer : ''),
-                    timeTaken: 0
+                    // Only what the student answered; questions never reached stay empty.
+                    selectedOption: userAnswers[idx] || '',
+                    timeTaken: answerTimesRef.current[idx] || 0
                 }));
                 api.post('/quiz/submit', {
                     quizId,
@@ -204,6 +216,7 @@ export default function SprintArena() {
     const handleSelectOption = (option) => {
         if (feedbackType !== null) return;
         setSelectedOption(option);
+        answerTimesRef.current[currentQuestion] = Math.round((Date.now() - shownAtRef.current) / 1000);
         setUserAnswers(prev => ({ ...prev, [currentQuestion]: option }));
 
         const isCorrect = option === activeQuestion.correctAnswer;
@@ -214,8 +227,8 @@ export default function SprintArena() {
             playSound('correct');
             
             // Add +5 seconds, score, and float tag
-            setTimer(prev => Math.min(60, prev + 5)); // Cap timer at 60s
-            setScore(prev => prev + 10);
+            setTimer(prev => Math.min(CAP, prev + 5));
+            setScore(prev => prev + (Number(activeQuestion.points) || 10)); // quiz points, as the report saves
             setCorrectAnswers(prev => prev + 1);
             confetti({ particleCount: 15, spread: 30, origin: { y: 0.85 } });
 
@@ -270,7 +283,8 @@ export default function SprintArena() {
     // ── Restart Game ───────────────────────────────────────────────────────────
     const handleReset = () => {
         setCurrentQuestion(0);
-        setTimer(45);
+        setTimer(BUDGET);
+        startedAtRef.current = Date.now();
         setScore(0);
         setCorrectAnswers(0);
         setWrongAnswers(0);
@@ -377,19 +391,19 @@ export default function SprintArena() {
                                 <h2 className="text-4xl sm:text-5xl font-black italic uppercase tracking-tighter">
                                     <span className="text-white drop-shadow-[0_0_20px_rgba(255,255,255,0.4)]">SPRINT</span> <span className="text-pink-500 drop-shadow-[0_0_25px_rgba(219,39,119,0.5)]">ARENA</span>
                                 </h2>
-                                <p className="text-slate-300 font-bold uppercase tracking-[0.3em] text-xs">High-Speed Time Attack Survival Mode</p>
+                                <p className="text-slate-300 font-bold uppercase tracking-[0.3em] text-xs">Answer as many as you can before time runs out</p>
                             </div>
 
                             <div className="p-5 rounded-2xl bg-[#191f33] border border-white/10 text-left text-xs leading-relaxed text-slate-200 max-w-sm mx-auto space-y-3">
                                 <p className="font-black text-center uppercase tracking-wider text-pink-400 text-sm mb-1 flex items-center justify-center gap-2"><Gamepad2 size={16} aria-hidden="true" /> Game Manual</p>
-                                <p><Zap size={14} className="inline mr-1" aria-hidden="true" /> <b>Initial Timer:</b> You start with 45 seconds.</p>
+                                <p><Zap size={14} className="inline mr-1" aria-hidden="true" /> <b>Starting clock:</b> {BUDGET} seconds, set from how long these questions take to read.</p>
                                 <p><CheckCircle2 size={14} className="inline mr-1" aria-hidden="true" /> <b>Correct Answer:</b> Grants +5 seconds and score increase.</p>
                                 <p><XCircle size={14} className="inline mr-1" aria-hidden="true" /> <b>Incorrect Answer:</b> Deducts -3 seconds immediately.</p>
                                 <p><Shield size={14} className="inline mr-1" aria-hidden="true" /> <b>Survival Goal:</b> Answer quickly to keep the energy bar active!</p>
                             </div>
 
                             <button
-                                onClick={() => { setGameStatus('playing'); playSound('correct'); }}
+                                onClick={() => { startedAtRef.current = Date.now(); setGameStatus('playing'); playSound('correct'); }}
                                 className="w-full h-16 rounded-2xl bg-gradient-to-r from-pink-600 via-rose-600 to-purple-600 text-white font-black text-xl italic uppercase tracking-[0.2em] shadow-[0_15px_35px_rgba(219,39,119,0.35)] border border-pink-400/50 hover:scale-[1.03] active:scale-95 transition-all cursor-pointer"
                             >
                                 Launch Sprint
@@ -413,7 +427,7 @@ export default function SprintArena() {
                             <div className="h-4 bg-white/5 border border-white/10 rounded-full p-0.5 overflow-hidden backdrop-blur-md">
                                 <motion.div 
                                     initial={{ width: '75%' }}
-                                    animate={{ width: `${(timer / 60) * 100}%` }}
+                                    animate={{ width: `${(timer / CAP) * 100}%` }}
                                     transition={{ duration: 0.1, ease: 'easeOut' }}
                                     className={`h-full rounded-full bg-gradient-to-r transition-all ${getTimerColorClass()}`}
                                 />
@@ -524,7 +538,7 @@ export default function SprintArena() {
                                 <h2 className="text-4xl sm:text-5xl font-black italic uppercase tracking-tighter" style={{ color: '#f43f8e', textShadow: '0 0 30px rgba(219,39,119,0.8), 0 0 60px rgba(219,39,119,0.4)' }}>
                                     SPRINT COMPLETE!
                                 </h2>
-                                <p className="font-bold uppercase tracking-[0.2em] text-[11px]" style={{ color: '#e2e8f0' }}>Your survival matrix has consolidated</p>
+                                <p className="font-bold uppercase tracking-[0.2em] text-[11px]" style={{ color: '#e2e8f0' }}>Here is how you did</p>
                             </div>
 
                             {/* Stat Grids */}
@@ -534,11 +548,11 @@ export default function SprintArena() {
                                     <p className="text-2xl font-mono font-black mt-1" style={{ color: '#f472b6' }}>{score} pts</p>
                                 </div>
                                 <div className="p-4 rounded-xl" style={{ background: 'rgba(255,255,255,0.07)', border: '1px solid rgba(255,255,255,0.15)' }}>
-                                    <p className="text-[10px] font-black uppercase tracking-wider mb-1" style={{ color: '#94a3b8' }}>Correct Splits</p>
+                                    <p className="text-[10px] font-black uppercase tracking-wider mb-1" style={{ color: '#94a3b8' }}>Correct</p>
                                     <p className="text-2xl font-mono font-black mt-1" style={{ color: '#34d399' }}>{correctAnswers}</p>
                                 </div>
                                 <div className="p-4 rounded-xl" style={{ background: 'rgba(255,255,255,0.07)', border: '1px solid rgba(255,255,255,0.15)' }}>
-                                    <p className="text-[10px] font-black uppercase tracking-wider mb-1" style={{ color: '#94a3b8' }}>Wrong Splits</p>
+                                    <p className="text-[10px] font-black uppercase tracking-wider mb-1" style={{ color: '#94a3b8' }}>Wrong</p>
                                     <p className="text-2xl font-mono font-black mt-1" style={{ color: '#f87171' }}>{wrongAnswers}</p>
                                 </div>
                                 <div className="p-4 rounded-xl" style={{ background: 'rgba(255,255,255,0.07)', border: '1px solid rgba(255,255,255,0.15)' }}>

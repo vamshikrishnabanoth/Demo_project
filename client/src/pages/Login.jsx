@@ -182,19 +182,19 @@ export default function Login() {
                             </div>
                             <div>
                                 <h2 className="text-lg sm:text-xl font-extrabold text-[var(--text-primary)] tracking-tight">
-                                    Enter Your Credentials
+                                    Sign in
                                 </h2>
                                 <p className="text-xs text-[var(--text-secondary)] font-medium">
-                                    Sign in using your roll number to continue.
+                                    Use your roll number (students) or your username or email (teachers and admins).
                                 </p>
                             </div>
                         </div>
 
                         <form onSubmit={onSubmit} className="space-y-4">
                             <PremiumInput
-                                label="Roll Number"
+                                label="Roll number, username or email"
                                 name="email"
-                                placeholder="Enter your roll number"
+                                placeholder="e.g. 22BD1A0501 or name@kmit.in"
                                 value={email}
                                 onChange={onChange}
                                 icon={Mail}
@@ -202,7 +202,7 @@ export default function Login() {
                             />
 
                             <PremiumInput
-                                label="password"
+                                label="Password"
                                 name="password"
                                 type={showPassword ? 'text' : 'password'}
                                 placeholder="••••••••"
@@ -254,7 +254,7 @@ export default function Login() {
                                     ) : (
                                         <>
                                             <span className="text-white font-bold" style={{ color: '#ffffff' }}>
-                                                sign in
+                                                Sign in
                                             </span>
                                         </>
                                     )}
@@ -276,7 +276,7 @@ export default function Login() {
 
                 {/* Infrastructure Tag */}
                 <p className="text-center text-[9px] sm:text-[10px] font-bold uppercase tracking-[0.3em] sm:tracking-[0.4em] text-[var(--text-secondary)]/70 italic">
-                    Academic Management Infrastructure v1.0
+                    KMIT · Quizzes from your lectures
                 </p>
             </div>
         </div>

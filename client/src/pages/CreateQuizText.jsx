@@ -16,6 +16,7 @@ import JsonPastePanel from '../components/quiz/JsonPastePanel';
 import QuizQuestionEditor from '../components/quiz/QuizQuestionEditor';
 import AgentQualityBadge from '../components/quiz/AgentQualityBadge';
 import { uiTerminology } from '../utils/uiTerminology';
+import { gameFit, GAMES } from '../utils/gameFit';
 
 const targetYearOptions = [
     { value: '', label: 'All Years (No Restriction)' },
@@ -146,7 +147,7 @@ export default function CreateQuizText() {
     // ─── STATE MANAGEMENT ───────────────────────────────────────────────────
     const [title, setTitle] = useState('');
     const [isAssessment, setIsAssessment] = useState(false);
-    const [gameType, setGameType] = useState('cyber_quest');
+    const [gameType, setGameType] = useState(''); // '' = use the recommendation computed from the questions (utils/gameFit)
     const [duration, setDuration] = useState(30);
     const [timerType, setTimerType] = useState('timePerQuestion');
     const [timerPerQuestion, setTimerPerQuestion] = useState(30);
@@ -308,7 +309,7 @@ export default function CreateQuizText() {
                 if (location.state.isTemplate || location.state.source === 'template') {
                     toast.success('Template Loaded for Preview & Publishing');
                 } else {
-                    toast.success('Quiz Questions & AI Intel Loaded Successfully');
+                    toast.success('Questions loaded. Please review them before publishing.');
                 }
             }
 
@@ -520,7 +521,7 @@ export default function CreateQuizText() {
                 startTime: finalStartTime || null,
                 endTime: finalEndTime || null,
                 isAssessment: Boolean(isAssessment),
-                gameType: isAssessment ? gameType : 'standard',
+                gameType: isAssessment ? (GAMES[gameType] && gameFit(questions).fits[gameType]?.ok ? gameType : gameFit(questions).recommended) : 'standard',
                 isLive: !isAssessment,
                 assignedGroups: computedAssignedGroups(),
                 assignedStudents: (assignedStudents || []).map(s => typeof s === 'string' ? s : (s.id || s)),
@@ -542,12 +543,12 @@ export default function CreateQuizText() {
                     match_up: 'Match-Up Arena',
                     standard: 'Standard Mode'
                 };
-                toast.success(`Assessment Deployed to Games Arena in ${gameNames[gameType] || 'Selected Game'} Mode!`);
-                navigate('/assessments');
+                toast.success(`Assignment published · recommended game: ${gameNames[res.data?.gameType || res.data?.quiz?.gameType] || GAMES[gameFit(questions).recommended].name}`);
+                navigate('/my-quizzes'); // teachers' library (/assessments is the students' page and bounced teachers to the dashboard)
             }
         } catch (err) {
             const serverMsg = err.response?.data?.msg || err.response?.data?.message || err.response?.data?.error;
-            toast.error(serverMsg || 'Network Link Failure');
+            toast.error(serverMsg || 'Could not reach the server. Please try again.');
         } finally {
             setLoading(false);
         }
@@ -558,11 +559,18 @@ export default function CreateQuizText() {
     const handleFinalizeClick = (e) => {
         e.preventDefault();
         // Validation Layer first
-        if (!title.trim()) return toast.error('Enter a command title');
+        if (!title.trim()) return toast.error('Please enter a quiz title');
         const invalidIdx = questions.findIndex(q => !q.questionText.trim() || !q.correctAnswer || q.options.some(o => !o.trim()));
         if (invalidIdx !== -1) return toast.error(`Question ${invalidIdx + 1} is incomplete`);
-        // Directly publish — no confirmation modal
+        // A lecture-backed question reaches students only after the teacher confirms it (computed keys are proven by
+        // running code; lecture-backed keys rest on model checkers, which share blind spots).
+        const unconfirmed = questions.findIndex(q => q.verification?.needsTeacherConfirm && !q.teacherConfirmed);
+        if (unconfirmed !== -1) return toast.error(`Please confirm Q${unconfirmed + 1} against its lecture evidence before publishing.`, { duration: 6000 });
         handleSubmit();
+    };
+
+    const setTeacherConfirmed = (index, value) => {
+        setQuestions(prev => prev.map((q, i) => (i === index ? { ...q, teacherConfirmed: value } : q)));
     };
 
     const handleSaveQuizTemplate = async () => {
@@ -769,7 +777,7 @@ export default function CreateQuizText() {
                                 className={`flex items-center justify-center gap-2 px-6 py-3 rounded-xl font-black text-xs uppercase tracking-widest transition-all flex-1 min-w-[140px]
                                     ${activeTab === 'manual' ? 'bg-[var(--bg-accent)] text-white shadow-md' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'}`}
                             >
-                                <Type size={16} /> Manual Matrix
+                                <Type size={16} /> Write questions
                             </button>
                             <>
                                 <button
@@ -777,14 +785,14 @@ export default function CreateQuizText() {
                                     className={`flex items-center justify-center gap-2 px-6 py-3 rounded-xl font-black text-xs uppercase tracking-widest transition-all flex-1 min-w-[140px]
                                         ${activeTab === 'aiken' ? 'bg-[var(--bg-accent)] text-white shadow-md' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'}`}
                                 >
-                                    <Upload size={16} /> AIKEN Uplink
+                                    <Upload size={16} /> Upload Aiken file
                                 </button>
                                 <button
                                     onClick={() => setActiveTab('aikenPaste')}
                                     className={`flex items-center justify-center gap-2 px-6 py-3 rounded-xl font-black text-xs uppercase tracking-widest transition-all flex-1 min-w-[140px]
                                         ${activeTab === 'aikenPaste' ? 'bg-[var(--bg-accent)] text-white shadow-md' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'}`}
                                 >
-                                    <Clipboard size={16} /> AIKEN Paste
+                                    <Clipboard size={16} /> Paste Aiken text
                                 </button>
                                 <button
                                     onClick={() => setActiveTab('jsonPaste')}
@@ -823,7 +831,7 @@ export default function CreateQuizText() {
                                     {/* Column 1: Campaign Title */}
                                     <GlassCard className="flex flex-col justify-center p-4">
                                         <PremiumInput
-                                            label="Campaign Title"
+                                            label="Quiz title"
                                             placeholder="Enter quiz title..."
                                             value={title}
                                             onChange={(e) => setTitle(e.target.value)}
@@ -1074,10 +1082,14 @@ export default function CreateQuizText() {
                                                 <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
                                             </span>
                                             <span className="text-slate-600">
-                                                Targeting: <strong className="text-slate-900 font-black">
-                                                    {targetYear ? `${targetYear}th Year` : 'All Years'} • {targetBranch || 'All Branches'} • {targetSections.length > 0 ? `Sec ${targetSections.join(', ')}` : 'All Sections'}
+                                                {/* With picked students and no class filter, ONLY those students get the quiz; the old label read
+                                                    "All Years • All Branches • All Sections (+1)", which looked like everyone (audit 29 Nov). */}
+                                                Who gets it: <strong className="text-slate-900 font-black">
+                                                    {(!targetYear && !targetBranch && targetSections.length === 0 && assignedStudents.length > 0)
+                                                        ? `Only ${assignedStudents.length} picked student${assignedStudents.length === 1 ? '' : 's'}`
+                                                        : `${targetYear ? `${targetYear}th Year` : 'All Years'} • ${targetBranch || 'All Branches'} • ${targetSections.length > 0 ? `Sec ${targetSections.join(', ')}` : 'All Sections'}`}
                                                 </strong>
-                                                {assignedStudents.length > 0 && ` (+${assignedStudents.length} individually selected)`}
+                                                {(targetYear || targetBranch || targetSections.length > 0) && assignedStudents.length > 0 && ` (+${assignedStudents.length} picked)`}
                                             </span>
                                         </div>
                                     </div>
@@ -1111,81 +1123,33 @@ export default function CreateQuizText() {
                                     </AnimatePresence>
                                 </div>
 
-                                {/* Assessment-Only: Games Arena Mode Selection */}
-                                {isAssessment && (
-                                    <GlassCard className="p-5 border-2 border-violet-500/30 bg-violet-500/5">
-                                        <div className="flex items-center justify-between mb-3">
-                                            <div>
-                                                <h4 className="text-xs font-black text-violet-900 uppercase tracking-wider flex items-center gap-2">
-                                                    <span className="flex items-center gap-1.5"><Puzzle size={14} aria-hidden="true" /> Games Arena Mode Selection</span>
-                                                </h4>
-                                                <p className="text-[10px] text-slate-500 font-semibold">Select how students will experience and attempt this quiz in the Games Arena</p>
+                                {/* Each game measures something different (recall / fluency / mastery). The system recommends one from the
+                                    questions themselves (utils/gameFit, code only); the teacher may pick another; students see the
+                                    recommendation and may still practise in any game. Every game saves the same quiz score. */}
+                                {isAssessment && (() => {
+                                    const fit = gameFit(questions);
+                                    const chosen = GAMES[gameType] && fit.fits[gameType]?.ok ? gameType : fit.recommended;
+                                    return (
+                                        <GlassCard className="p-4 border-2 border-violet-500/30 bg-violet-500/5 space-y-3">
+                                            <p className="text-xs font-bold text-violet-900 flex items-center gap-2">
+                                                <Puzzle size={14} aria-hidden="true" /> Recommended game: {GAMES[fit.recommended].name}. {fit.reason}
+                                            </p>
+                                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                                {Object.entries(GAMES).map(([id, g]) => (
+                                                    <button key={id} type="button" disabled={!fit.fits[id].ok}
+                                                        onClick={() => setGameType(id)}
+                                                        title={fit.fits[id].why}
+                                                        className={`text-left p-3 rounded-xl border-2 text-xs transition-all ${chosen === id ? 'border-violet-600 bg-white' : 'border-slate-200 bg-white/60'} ${fit.fits[id].ok ? 'cursor-pointer hover:border-violet-400' : 'opacity-50 cursor-not-allowed'}`}>
+                                                        <span className="block font-black text-slate-900">{g.name}{id === fit.recommended ? ' · recommended' : ''}</span>
+                                                        <span className="block font-semibold text-slate-600">{g.measures}</span>
+                                                        {!fit.fits[id].ok && <span className="block font-semibold text-amber-700 mt-1">{fit.fits[id].why}</span>}
+                                                    </button>
+                                                ))}
                                             </div>
-                                        </div>
-
-                                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                                            <button
-                                                type="button"
-                                                onClick={() => setGameType('cyber_quest')}
-                                                className={`p-3.5 rounded-2xl border-2 text-left transition-all cursor-pointer flex flex-col justify-between ${gameType === 'cyber_quest' ? 'border-amber-500 bg-amber-500/10 text-slate-900 shadow-md ring-2 ring-amber-500/30' : 'border-slate-200 bg-white hover:border-amber-400 text-slate-700'}`}
-                                            >
-                                                <div className="flex items-center justify-between mb-1">
-                                                    <Trophy size={20} aria-hidden="true" />
-                                                    {gameType === 'cyber_quest' && <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-500 text-white">Selected</span>}
-                                                </div>
-                                                <div>
-                                                    <h5 className="text-xs font-black uppercase tracking-wide text-amber-900">Cyber Quest</h5>
-                                                    <p className="text-[9px] font-medium text-slate-600 mt-0.5">10-level survival ladder with emergency lifelines & streak multipliers</p>
-                                                </div>
-                                            </button>
-
-                                            <button
-                                                type="button"
-                                                onClick={() => setGameType('sprint_arena')}
-                                                className={`p-3.5 rounded-2xl border-2 text-left transition-all cursor-pointer flex flex-col justify-between ${gameType === 'sprint_arena' ? 'border-cyan-500 bg-cyan-500/10 text-slate-900 shadow-md ring-2 ring-cyan-500/30' : 'border-slate-200 bg-white hover:border-cyan-400 text-slate-700'}`}
-                                            >
-                                                <div className="flex items-center justify-between mb-1">
-                                                    <Zap size={20} aria-hidden="true" />
-                                                    {gameType === 'sprint_arena' && <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-cyan-500 text-white">Selected</span>}
-                                                </div>
-                                                <div>
-                                                    <h5 className="text-xs font-black uppercase tracking-wide text-cyan-900">Sprint Arena</h5>
-                                                    <p className="text-[9px] font-medium text-slate-600 mt-0.5">Rapid-fire speed run against a 45s countdown timer</p>
-                                                </div>
-                                            </button>
-
-                                            <button
-                                                type="button"
-                                                onClick={() => setGameType('match_up')}
-                                                className={`p-3.5 rounded-2xl border-2 text-left transition-all cursor-pointer flex flex-col justify-between ${gameType === 'match_up' ? 'border-emerald-500 bg-emerald-500/10 text-slate-900 shadow-md ring-2 ring-emerald-500/30' : 'border-slate-200 bg-white hover:border-emerald-400 text-slate-700'}`}
-                                            >
-                                                <div className="flex items-center justify-between mb-1">
-                                                    <Puzzle size={20} aria-hidden="true" />
-                                                    {gameType === 'match_up' && <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-emerald-500 text-white">Selected</span>}
-                                                </div>
-                                                <div>
-                                                    <h5 className="text-xs font-black uppercase tracking-wide text-emerald-900">Match-Up Arena</h5>
-                                                    <p className="text-[9px] font-medium text-slate-600 mt-0.5">Memory card matching grid connecting questions with answers</p>
-                                                </div>
-                                            </button>
-
-                                            <button
-                                                type="button"
-                                                onClick={() => setGameType('standard')}
-                                                className={`p-3.5 rounded-2xl border-2 text-left transition-all cursor-pointer flex flex-col justify-between ${gameType === 'standard' ? 'border-indigo-500 bg-indigo-500/10 text-slate-900 shadow-md ring-2 ring-indigo-500/30' : 'border-slate-200 bg-white hover:border-indigo-400 text-slate-700'}`}
-                                            >
-                                                <div className="flex items-center justify-between mb-1">
-                                                    <FileText size={20} className="text-indigo-600" />
-                                                    {gameType === 'standard' && <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-indigo-500 text-white">Selected</span>}
-                                                </div>
-                                                <div>
-                                                    <h5 className="text-xs font-black uppercase tracking-wide text-indigo-900">Standard Mode</h5>
-                                                    <p className="text-[9px] font-medium text-slate-600 mt-0.5">Classic step-by-step tactical assessment interface</p>
-                                                </div>
-                                            </button>
-                                        </div>
-                                    </GlassCard>
-                                )}
+                                            <p className="text-[11px] font-semibold text-slate-600">Students see this game first and may still practise in another. Every game saves the same score.</p>
+                                        </GlassCard>
+                                    );
+                                })()}
 
                                 {/* Assessment-Only: Schedule & Expiration Row */}
                                 {isAssessment && (
@@ -1367,6 +1331,15 @@ export default function CreateQuizText() {
                                                 </details>
                                             );
                                         })()}
+                                        {questions.some(q => q.verification?.needsTeacherConfirm) && (
+                                            <div className="flex flex-wrap items-center gap-3 px-4 py-3 rounded-2xl bg-sky-50 border border-sky-200 text-sky-900 text-xs">
+                                                <ShieldCheck size={14} className="shrink-0" />
+                                                <span className="font-semibold">
+                                                    {questions.filter(q => q.verification?.tier === 'EXECUTED').length} answer(s) verified by computation ·{' '}
+                                                    {questions.filter(q => q.verification?.needsTeacherConfirm && !q.teacherConfirmed).length} lecture-backed answer(s) waiting for your check before the quiz goes live (tick each one after reading its quote)
+                                                </span>
+                                            </div>
+                                        )}
                                         {questions.map((q, idx) => (
                                             <div key={q.tempId || q._id || q.id || idx} className="relative">
                                                 {/* Regenerating overlay */}
@@ -1386,6 +1359,29 @@ export default function CreateQuizText() {
                                                             {q.independentCheck.reason}
                                                             {Array.isArray(q.independentCheck.otherDefensible) && q.independentCheck.otherDefensible.length > 0 && ` (also defensible: "${q.independentCheck.otherDefensible.join('", "')}")`}
                                                         </span>
+                                                    </div>
+                                                )}
+                                                {q.verification && (
+                                                    <div className={`mb-2 px-4 py-2.5 rounded-2xl border text-xs ${q.verification.tier === 'EXECUTED' ? 'bg-emerald-50 border-emerald-300 text-emerald-900' : (q.teacherConfirmed ? 'bg-emerald-50 border-emerald-300 text-emerald-900' : 'bg-sky-50 border-sky-300 text-sky-900')}`} role="note">
+                                                        <div className="flex flex-wrap items-center gap-2">
+                                                            <ShieldCheck size={14} className="shrink-0" />
+                                                            <span className="font-black">
+                                                                {q.verification.tier === 'EXECUTED' ? 'Answer verified by computation' : 'Answer backed by your lecture'}
+                                                            </span>
+                                                            {q.verification.time && <span className="font-medium">· at {q.verification.time}</span>}
+                                                            {q.verification.needsTeacherConfirm && (
+                                                                <label className="ml-auto inline-flex items-center gap-1.5 font-bold cursor-pointer">
+                                                                    <input type="checkbox" checked={Boolean(q.teacherConfirmed)} onChange={(e) => setTeacherConfirmed(idx, e.target.checked)} />
+                                                                    {q.teacherConfirmed ? 'Confirmed' : 'I checked this question'}
+                                                                </label>
+                                                            )}
+                                                        </div>
+                                                        {q.verification.quote && (
+                                                            <p className="mt-1.5 italic">“{q.verification.quote}”</p>
+                                                        )}
+                                                        {q.verification.tier === 'EXECUTED' && (
+                                                            <p className="mt-1 font-medium">Two independently written computations give this key and no other option.</p>
+                                                        )}
                                                     </div>
                                                 )}
                                                 {(q.lectureSource || (Array.isArray(q.distractorRationale) && q.distractorRationale.length > 0)) && (
@@ -1456,7 +1452,7 @@ export default function CreateQuizText() {
                                             className="w-full flex items-center justify-center gap-4 p-6 rounded-[2rem] border-2 border-dashed border-[var(--border-color)] bg-[var(--bg-secondary)] text-[var(--text-primary)] hover:border-[var(--bg-accent)] hover:bg-slate-50 transition-all group shadow-sm"
                                         >
                                             <Plus size={24} className="text-[var(--text-accent)] group-hover:scale-125 transition-transform" />
-                                            <span className="font-black text-lg uppercase tracking-widest italic">Add New Data Point</span>
+                                            <span className="font-black text-lg uppercase tracking-widest italic">Add a question</span>
                                         </button>
                                     </div>
                                 )}

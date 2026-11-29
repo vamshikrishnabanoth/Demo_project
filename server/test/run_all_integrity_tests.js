@@ -16,15 +16,13 @@ const { spawn } = require('child_process');
 const path = require('path');
 
 const SUITES = [
-  { name: 'Step 1: Fallback Hardening', file: 'test_fallback_hardening.js' },
-  { name: 'Step 2: Honest Telemetry', file: 'test_honest_telemetry.js' },
-  { name: 'Step 3: Trace Linkage', file: 'test_trace_linkage.js' },
   { name: 'Step 4A: Grounding Gate Contract', file: 'test_grounding_gate_contract.js' },
   { name: 'Step 4B: Plumbing Hardening', file: 'test_plumbing_hardening.js' },
   { name: 'Step 4C: Audit Defect Prevention', file: 'test_audit_failure_prevention.js' },
-  { name: 'Step 5: End-to-End Pipeline Delivery', file: 'test_pipeline_end_to_end_delivery.js' },
   { name: 'Step 6: Input Kind Routing', file: 'test_input_kind_routing.js' },
-  { name: 'Step 7: Shared Lecture Model', file: 'test_lecture_model.js' }
+  // The single proof-gated pipeline (f79c626) removed the old paths these suites covered: fallback hardening, telemetry,
+  // trace linkage, end-to-end delivery, shared lecture model. Its own design tests replace them.
+  { name: 'MCQ pipeline design tests (D1–D52)', file: 'test_mcq_pipeline_design.js' }
 ];
 
 async function runChildSuite(suite) {

@@ -7,6 +7,10 @@
  *  1. GROUNDED: the prover returns an exact quote from the lecture that supports the key. The quote must appear
  *     verbatim (after normalising case and punctuation) in the lecture text, and must share the key's content words
  *     (unless the key is a computed value proven by 3).
+ *  1b. DECIDED BY THE LECTURE: the prover also sees lecture excerpts found by the stem and all options, and names the
+ *     option the lecture itself establishes, or NONE. A non-computed key is delivered only when that option is the key
+ *     (28 Nov re-run: a topical quote plus two solvers agreeing from general knowledge proved keys the lecture's own
+ *     code contradicts, and keys resting on facts the lecture never taught). KEY_PROOF_LECTURE=off: ablation only.
  *  2. INDEPENDENT AGREEMENT: the prover (a different model family from the blind solver) answers key-blind, and must
  *     choose the key; the blind solver must have agreed as well (blindAnswerCheck). One unverified solver is not enough.
  *  3. COMPUTED: a question whose answer is a value (a number, code output, a count, a final state) carries a small
@@ -19,6 +23,7 @@
 'use strict';
 
 const vm = require('vm');
+const { closedWorldProblems } = require('./closedWorld');
 
 // Case, punctuation and spacing do not matter; decimal points and minus signs of numbers do.
 const norm = (t) => String(t || '').toLowerCase().replace(/(\d),(\d{3})(?!\d)/g, '$1$2')
@@ -29,6 +34,9 @@ const canon = (t) => norm(t).replace(/\bnone\b/g, 'null').replace(/\bnil\b/g, 'n
 const STOP = new Set(['the', 'a', 'an', 'and', 'or', 'of', 'to', 'in', 'on', 'for', 'is', 'are', 'it', 'its', 'by', 'with', 'as', 'that', 'this', 'be', 'from', 'at', 'which', 'while', 'when', 'than', 'into', 'their', 'they', 'only', 'not']);
 // Crude stemming: dragging/drag, downloading/download, values/value compare equal.
 const stemWord = (w) => w.replace(/(?:ing|ed|es|s)$/, '').replace(/([b-df-hj-np-tv-z])\1$/, '$1').slice(0, 5);
+// A computed value for a reason text; solve() returning undefined/a function must not crash the whole quiz (S13, 28 Nov:
+// "Cannot read properties of undefined (reading 'slice')" lost all 10 questions).
+const show = (v) => String(JSON.stringify(v) ?? String(v)).slice(0, 60);
 const contentWords = (t) => norm(t).split(' ').filter(w => w.length > 2 && !STOP.has(w)).map(stemWord);
 
 function keyIndex(q) {
@@ -54,6 +62,36 @@ function passageFor(q, lm, maxChars = 2600) {
     || lm.units.find(u => s.subtopic && String(u.subtopic).toLowerCase() === String(s.subtopic).toLowerCase());
   if (!unit) return '';
   try { return require('../intelligence/lectureModel').unitEvidenceText(lm, unit, maxChars); } catch (_) { return ''; }
+}
+
+/**
+ * Lecture excerpts about the question, found by the words of its stem and ALL its options (not the key alone, so the
+ * search does not favour the key). The planned unit's passage can miss the part of the lecture that decides the
+ * question: D06 (28 Nov) delivered "empty context -> the prompt is still sent to the LLM" while the lecture's own code
+ * returns "no relevant context found" without calling the LLM, in a part the unit passage did not contain.
+ */
+function excerptsFor(q, lm, passage = '', { count = 2, size = 700 } = {}) {
+  const text = lectureText(lm);
+  if (!text.trim()) return [];
+  const want = new Set(contentWords(`${stemOf(q)} ${(q.options || []).join(' ')}`));
+  if (!want.size) return [];
+  const words = text.split(/\s+/).filter(Boolean);
+  const per = Math.max(40, Math.round(size / 6));
+  const pg = passage ? lectureGrams(passage) : null;
+  const wins = [];
+  for (let i = 0; i < words.length; i += Math.round(per / 2)) {
+    const chunk = words.slice(i, i + per).join(' ');
+    const have = new Set(contentWords(chunk));
+    let score = 0; for (const w of want) if (have.has(w)) score++;
+    wins.push({ i, chunk, score });
+  }
+  const out = [];
+  for (const w of wins.sort((a, b) => b.score - a.score)) {
+    if (out.length >= count || w.score < 3) break;
+    if (out.some(o => Math.abs(o.i - w.i) < per) || (pg && quoteCoverage(w.chunk, pg) > 0.6)) continue;
+    out.push(w);
+  }
+  return out.map(o => o.chunk);
 }
 
 /** A question whose answer is a value the student must work out. */
@@ -88,7 +126,7 @@ function optionsMatching(value, options) {
   const nums = (t) => (norm(t).match(/-?\d+(?:\.\d+)?/g) || []).map(Number);
   // Integers must match exactly (450..949 is not 451..950); decimals may differ by rounding (1%, or 0.006).
   const close = (a, b) => (Number.isInteger(a) && Number.isInteger(b)) ? a === b : Math.abs(a - b) <= Math.max(0.01 * Math.max(Math.abs(a), Math.abs(b)), 0.006);
-  const text = typeof value === 'string' ? value : JSON.stringify(value);
+  const text = typeof value === 'string' ? value : String(JSON.stringify(value) ?? '');
   const v = canon(text);
   options.forEach((o, i) => {
     const on = nums(o);
@@ -159,15 +197,19 @@ function buildPrompt(list, lm, notes = []) {
     const passage = passageFor(q, lm);
     const opts = q.options.map((o, k) => `  ${'ABCD'[k]}) ${o}`).join('\n');
     const note = notes[i] ? `\nNOTE: your previous proof failed: ${notes[i]}. Fix exactly that.` : '';
-    return `Q${i + 1}.${passage ? `\nLECTURE PASSAGE: """${passage}"""` : ''}\n${stemOf(q)}\n${opts}\nCOMPUTABLE: ${isComputable(q) ? 'yes' : 'no'}${note}`;
+    const ex = excerptsFor(q, lm, passage);
+    const exText = ex.length ? `\nMORE OF THE LECTURE: ${ex.map(e => `"""${e}"""`).join('\n')}` : '';
+    return `Q${i + 1}.${passage ? `\nLECTURE PASSAGE: """${passage}"""` : ''}${exText}\n${stemOf(q)}\n${opts}\nCOMPUTABLE: ${isComputable(q) ? 'yes' : 'no'}${note}`;
   }).join('\n\n');
   return `${body}
 
 For EACH question, without being told the key:
 1. "answer": solve it yourself and give the single best letter.
-2. "quote": copy, word for word, the shortest sentence(s) from its LECTURE PASSAGE that establish the correct answer (exact characters; no paraphrase; empty if the passage does not support any option).
+2. "quote": copy, word for word, the shortest sentence(s) from its LECTURE PASSAGE or MORE OF THE LECTURE that establish the correct answer (exact characters; no paraphrase; empty if the lecture text does not support any option).
+2b. "lecture": the letter of the option that the LECTURE TEXT ITSELF (passage and more of the lecture) establishes, or "NONE". The lecture establishes an option when its sentences, its code or its worked example state the fact or rule the option follows from (a new scenario that applies a taught rule counts). Where the lecture's own code or statements lead to a different option than general knowledge would, give the lecture's option. A restatement, summary or direct consequence of what the lecture says counts as established. Give "NONE" only when the teacher of this lecture would have to say "I never taught that": the answer rests on a fact, an error message, a parameter or a behaviour that the lecture text never describes.
+2c. "alsoCorrect": the letters of any OTHER option that a knowledgeable teacher of this subject would also have to accept as correct (by the lecture or by standard usage, e.g. both common expansions of an acronym, both "hello" and "hello\\n" as file content), else []. Do not list an option that is only partly true or true in a different situation.
 3. If COMPUTABLE is yes: "solver": a JavaScript function named solve() that computes the answer from the data written in the question only (no options, no guessing), returning the computed VALUE itself (a number, a string, or an array, as the correct option states it) - never an option letter. Re-implement any code in the question faithfully (Python lists -> arrays, integer division -> Math.floor). Use only plain JavaScript and Math. If it truly cannot be computed, return "solver": "".
-Return JSON only: {"proofs":[{"q":1,"answer":"B","quote":"...","solver":"function solve(){ ... }"}]}`;
+Return JSON only: {"proofs":[{"q":1,"answer":"B","lecture":"B","alsoCorrect":[],"quote":"...","solver":"function solve(){ ... }"}]}`;
 }
 
 /** Second computation for value answers, by a different model family (Groq gpt-oss-120b), solve() only. */
@@ -187,6 +229,35 @@ async function secondComputation(qs, deps) {
   const d = safeParseJson(raw, null) || {};
   const list = Array.isArray(d.solvers) ? d.solvers : [];
   const out = qs.map((_, i) => { const x = list.find(y => Number(y.q) === i + 1) || list[i]; return x && x.solver ? String(x.solver) : null; });
+  out.model = meta.model || 'openai/gpt-oss-120b';
+  return out;
+}
+
+/**
+ * Second opinion on a "the lecture does not decide this" verdict, by another model family (Groq gpt-oss-120b), with
+ * the same lecture text. The first prover said NONE for taught material (S04 alone, 28 Nov: a Banker's step the
+ * lecture works through, "(4+1) % 5 = 0", non-preemption). Returns per question { lecture, quote } or null.
+ */
+async function secondLectureVerdict(qs, lm, deps) {
+  if (deps.secondVerdict) return deps.secondVerdict(qs);
+  const router = require('../adapter/llmRouter');
+  const { safeParseJson } = require('../utils/jsonParser');
+  const body = qs.map((q, i) => {
+    const passage = passageFor(q, lm);
+    const ex = excerptsFor(q, lm, passage);
+    return `Q${i + 1}.${passage ? `\nLECTURE PASSAGE: """${passage}"""` : ''}${ex.length ? `\nMORE OF THE LECTURE: ${ex.map(e => `"""${e}"""`).join('\n')}` : ''}\n${stemOf(q)}\n${q.options.map((o, k) => `  ${'ABCD'[k]}) ${o}`).join('\n')}`;
+  }).join('\n\n');
+  const meta = {};
+  const raw = await router.complete({
+    meta,
+    prompt: `${body}\n\nFor EACH question decide from the LECTURE TEXT ONLY (passage and more of the lecture), not from general knowledge:\n"lecture": the letter of the option the lecture establishes - its sentences, code or worked example state the fact or rule the option follows from (applying a taught rule to new numbers counts; where the lecture's own code or statements differ from general knowledge, the lecture decides) - or "NONE" when the answer rests on something the lecture never describes.\n"quote": the shortest sentence(s) of the lecture text that establish it, copied word for word ("" for NONE).\nReturn JSON only: {"verdicts":[{"q":1,"lecture":"B","quote":"..."}]}`,
+    systemPrompt: 'You are an exacting examiner who checks what a lecture actually taught. Quotes must be copied character for character. Return JSON only.',
+    temperature: 0, responseFormat: 'json', maxTokens: 4000, operation: 'KEY_PROOF_LECTURE',
+    model: 'openai/gpt-oss-120b', groqModels: ['openai/gpt-oss-120b'], noGeminiFallback: true, reasoningEffort: 'medium'
+  });
+  const d = safeParseJson(raw, null) || {};
+  const list = Array.isArray(d.verdicts) ? d.verdicts : [];
+  const out = qs.map((_, i) => list.find(y => Number(y.q) === i + 1) || list[i] || null);
   out.model = meta.model || 'openai/gpt-oss-120b';
   return out;
 }
@@ -232,10 +303,19 @@ async function proveQuestions(questions, lm, deps = {}) {
   const judge = (q, p) => {
     const k = keyIndex(q);
     if (!p) return ['NOT_VALIDATED', 'no proof was returned'];
+    // Closed world (code): an invented measured scenario in a non-computed question is refused before any model verdict.
+    const cw = closedWorldProblems(q, lm);
+    if (cw.length) return ['GROUNDING', cw[0].detail, 'final'];
     // Proof 2: two independent solvers agree on the key.
     if (!q.blindCheck || q.blindCheck.status !== 'AGREES') return ['NOT_VALIDATED', 'the independent blind solve did not confirm the key'];
     const solved = 'ABCD'.indexOf(String(p.answer || '').trim().toUpperCase().charAt(0));
     if (solved !== k) return ['TECHNICAL_CORRECTNESS', `a second independent solve chose "${q.options[solved] ?? p.answer}", not the key`, 'final'];
+    // One correct option only: a second option a teacher must also accept marks a right student wrong (M02, 29 Nov:
+    // "continuous delivery" keyed, "continuous deployment" also standard; S14: "hello\n" keyed, "hello" also right).
+    const also = (Array.isArray(p.alsoCorrect) ? p.alsoCorrect : [p.alsoCorrect])
+      .map(x => String(x ?? '').trim().toUpperCase()).filter(x => /^[A-D]$/.test(x))
+      .map(x => 'ABCD'.indexOf(x)).filter(i => i !== k);
+    if (also.length) return ['SINGLE_ANSWER', `another option is also correct ("${String(q.options[also[0]]).slice(0, 60)}")`, 'final'];
     // Proof 3: a computed value matches the key and only the key.
     p.computed = false;
     if (isComputable(q)) {
@@ -258,8 +338,8 @@ async function proveQuestions(questions, lm, deps = {}) {
       const hits = optionsMatching(value, q.options);
       if (hits.length !== 1 || hits[0] !== k) {
         return ['TECHNICAL_CORRECTNESS', hits.length === 0
-          ? `computing it gives ${JSON.stringify(value).slice(0, 60)}, which is none of the options`
-          : `computing it gives ${JSON.stringify(value).slice(0, 60)}, matching "${q.options[hits[0]]}"${hits.length > 1 ? ' and others' : ''}, not only the key`];
+          ? `computing it gives ${show(value)}, which is none of the options`
+          : `computing it gives ${show(value)}, matching "${q.options[hits[0]]}"${hits.length > 1 ? ' and others' : ''}, not only the key`];
       }
       p.computed = true;
     }
@@ -268,8 +348,22 @@ async function proveQuestions(questions, lm, deps = {}) {
     // the teaching point it was planned from. Requiring a quote as well refused correct calculation questions whose
     // formula sits in handwritten or LaTeX notes the prover could not copy verbatim (S09: 4 of 6 refusals).
     if (p.computed && (!p.quote || !String(p.quote).trim())) return null;
+    // Proof 1b: the lecture itself decides the question, and decides it for the key. A topical quote plus two solvers
+    // agreeing from general knowledge proved keys the lecture contradicts (D06, 28 Nov). A computed key is decided by
+    // the data in its own stem (proof 3).
+    if (!p.computed && process.env.KEY_PROOF_LECTURE !== 'off') {
+      const la = String(p.lecture ?? '').trim().toUpperCase();
+      const li = 'ABCD'.indexOf(la.charAt(0));
+      if (!la || la.startsWith('NONE') || li < 0) return ['GROUNDING', 'the lecture does not decide this question (it only mentions the topic)'];
+      if (li !== k) return ['TECHNICAL_CORRECTNESS', `the lecture supports "${q.options[li] ?? la}", not the key`, 'final'];
+    }
     const qp = quoteProblem(q, p.quote, lecture, p.computed);
     if (qp && p.computed) return null;
+    // A verbatim quote whose wording differs from the key's is enough once the lecture verdict (1b) has chosen the key:
+    // the word-overlap test refused taught keys stated in other words (D06 probe, 28 Nov: 3 of 4 such refusals).
+    // A quote that is not in the lecture, or no quote at all, still fails.
+    const lectureChoseKey = !p.computed && process.env.KEY_PROOF_LECTURE !== 'off';
+    if (qp === 'the cited quote does not support the key' && lectureChoseKey) return null;
     return qp ? ['GROUNDING', qp] : null;
   };
   const accept = (q, p, res) => {
@@ -294,11 +388,33 @@ async function proveQuestions(questions, lm, deps = {}) {
     if (!retry.length) return;
     const res2 = await call(retry.map(r => r.q), retry.map(r => r.v[1]));
     const proofs2 = res2 ? proofsOf(res2) : [];
+    const undecided = [];
     retry.forEach(({ q, v }, i) => {
       const p = proofs2.find(x => Number(x.q) === i + 1) || proofs2[i];
       const v2 = res2 ? judge(q, p) : v;
       if (!v2) return accept(q, p, res2);
+      // Everything else about the question is proven; only the lecture verdict was NONE: ask a second model family.
+      if (v2[1].startsWith('the lecture does not decide') && p && 'ABCD'.indexOf(String(p.answer || '').trim().toUpperCase().charAt(0)) === keyIndex(q)) {
+        return undecided.push({ q, p, v2 });
+      }
       reject(q, v2[0], v2[1]);
+    });
+    if (!undecided.length) return;
+    let second = null;
+    try { second = await secondLectureVerdict(undecided.map(u => u.q), lm, deps); } catch (_) { second = null; }
+    undecided.forEach(({ q, p, v2 }, i) => {
+      const s = second && second[i];
+      const li = s ? 'ABCD'.indexOf(String(s.lecture || '').trim().toUpperCase().charAt(0)) : -1;
+      if (!s) return reject(q, 'NOT_VALIDATED', 'the second lecture check could not be obtained now; not delivered unproven');
+      if (li < 0) return reject(q, v2[0], 'the lecture does not decide this question (two checkers agree)');
+      if (li !== keyIndex(q)) return reject(q, 'TECHNICAL_CORRECTNESS', `the lecture supports "${q.options[li]}", not the key (second checker)`);
+      // The second checker's own quote must be a real copy of the lecture.
+      const sq = String(s.quote || '');
+      if (tokens(sq).length < 3 || quoteCoverage(sq, lecture.grams) < (parseFloat(process.env.KEY_PROOF_QUOTE_MIN) || 0.75)) {
+        return reject(q, 'GROUNDING', `the second checker's quote is not in the lecture ("${sq.slice(0, 60)}")`);
+      }
+      q.keyProof = { status: 'PROVEN', model: res.model || null, quote: sq.slice(0, 400), computed: false, lectureVerdictBy: (second && second.model) || 'openai/gpt-oss-120b' };
+      proven.push(q);
     });
   }));
   // A computed key needs a second, independently written computation from a different model family: one prover
@@ -317,7 +433,7 @@ async function proveQuestions(questions, lm, deps = {}) {
         try {
           const v = runSolver(code);
           const hits = optionsMatching(v, q.options);
-          if (hits.length !== 1 || hits[0] !== keyIndex(q)) why = `a second independent computation gives ${JSON.stringify(v).slice(0, 60)}, ${hits.length ? `matching "${q.options[hits[0]]}"` : 'which is none of the options'}`;
+          if (hits.length !== 1 || hits[0] !== keyIndex(q)) why = `a second independent computation gives ${show(v)}, ${hits.length ? `matching "${q.options[hits[0]]}"` : 'which is none of the options'}`;
         } catch (e) { why = `the second computation could not be run (${String(e.message).slice(0, 50)})`; }
       }
       if (why) {
@@ -326,7 +442,17 @@ async function proveQuestions(questions, lm, deps = {}) {
       } else { q.keyProof.secondSolver = true; q.keyProof.secondSolverModel = (second && second.model) || null; }
     }
   }
+  // The verification tier the teacher sees. EXECUTED: the key is the value two independently written programs compute
+  // (never wrong in the 28 Nov runs). EVIDENCED: a verbatim lecture quote and two model families agreeing that the
+  // lecture decides the question for the key; model checkers share blind spots, so the teacher confirms these.
+  for (const q of proven) {
+    const kp = q.keyProof || {};
+    const src = q.lectureSource || {};
+    q.verification = kp.computed
+      ? { tier: 'EXECUTED', quote: kp.quote || '', time: src.time || null, computation: kp.solver || '' }
+      : { tier: 'EVIDENCED', quote: kp.quote || '', time: src.time || null, needsTeacherConfirm: true };
+  }
   return { proven, rejected, model };
 }
 
-module.exports = { proveQuestions, isComputable, runSolver, optionsMatching, quoteProblem, _buildPrompt: buildPrompt };
+module.exports = { proveQuestions, isComputable, runSolver, optionsMatching, quoteProblem, excerptsFor, _buildPrompt: buildPrompt };

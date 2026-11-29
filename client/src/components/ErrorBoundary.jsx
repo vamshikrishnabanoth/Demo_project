@@ -47,10 +47,10 @@ class ErrorBoundary extends React.Component {
                         {/* Message Header */}
                         <div className="space-y-2">
                             <h1 className="text-4xl sm:text-5xl font-black italic uppercase tracking-tighter text-slate-900">
-                                System <span className="text-red-600">Interrupted</span>
+                                Something went <span className="text-red-600">wrong</span>
                             </h1>
                             <p className="text-slate-500 font-bold uppercase tracking-[0.2em] text-xs">
-                                Session stability compromised. Emergency recovery active.
+                                This page hit an error. Your work on the server is safe; refresh to try again.
                             </p>
                         </div>
 
@@ -58,7 +58,7 @@ class ErrorBoundary extends React.Component {
                         <div className="bg-white border border-slate-200 rounded-[2rem] p-6 sm:p-8 shadow-xl">
                             <div className="flex flex-col items-center gap-6">
                                 <div className="space-y-2 w-full text-center">
-                                    <p className="text-slate-400 font-black uppercase tracking-widest text-[10px]">Primary Anomaly</p>
+                                    <p className="text-slate-400 font-black uppercase tracking-widest text-[10px]">Error</p>
                                     <p className="text-red-600 font-bold italic text-sm">{this.state.error?.message || 'Unknown Runtime Error'}</p>
                                 </div>
 
@@ -75,7 +75,7 @@ class ErrorBoundary extends React.Component {
                                         onClick={() => { this.setState({ hasError: false, error: null }); window.location.href = '/'; }}
                                         className="flex-1 min-w-[140px] flex items-center justify-center gap-2 px-6 py-4 rounded-xl font-black uppercase tracking-widest text-[11px] bg-[#ea580c] text-white hover:brightness-105 transition-all shadow-md active:scale-95 cursor-pointer"
                                     >
-                                        <Home size={14} /> Dashboard Home
+                                        <Home size={14} /> Go to dashboard
                                     </button>
                                 </div>
 
@@ -83,7 +83,7 @@ class ErrorBoundary extends React.Component {
                                     onClick={() => this.setState(prev => ({ showDetails: !prev.showDetails }))}
                                     className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
                                 >
-                                    {this.state.showDetails ? 'Hide Diagnostics' : 'View Diagnostics'}
+                                    {this.state.showDetails ? 'Hide details' : 'Show details'}
                                 </button>
                             </div>
 

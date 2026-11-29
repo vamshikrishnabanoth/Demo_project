@@ -2780,7 +2780,9 @@ exports.getQuizById = async (req, res) => {
                     return res.status(403).json({ msg: `This quiz is scheduled to start at ${new Date(quiz.startTime).toLocaleString()}.` });
                 }
             }
-            const isGameArena = quiz.gameType && quiz.gameType !== 'standard';
+            // An assignment is always played in one of the games (the student picks; the games check answers in the
+            // browser), so it needs its keys whatever gameType was saved. Only live quizzes keep keys server-side.
+            const isGameArena = (quiz.gameType && quiz.gameType !== 'standard') || (quiz.isAssessment && !quiz.isLive);
             if (!isGameArena) {
                 normalizedQuestions = normalizedQuestions.map(q => {
                     // Strip every field that reveals the correct answer to students
@@ -4504,13 +4506,19 @@ exports.getStudentHistory = async (req, res) => {
         // 3. Concurrently calculate student rank using index-backed count queries (O(1) memory, fast index scan)
         const rankPromises = studentResults.map(resItem => {
             if (!resItem.quiz) return Promise.resolve(null);
+            // One rank rule everywhere (History, quiz review, end-of-quiz screen): higher score first, then less time;
+            // only an exact tie on both shares a rank. Score alone gave "#47" here and "#189" in the review (29 Nov).
+            const t = Number(resItem.totalTimeTaken) || 0;
             return prisma.result.count({
                 where: {
                     quizId: resItem.quiz.id,
                     status: 'completed',
-                    score: { gt: resItem.score }
+                    OR: [
+                        { score: { gt: resItem.score } },
+                        { score: resItem.score, totalTimeTaken: { lt: t } }
+                    ]
                 }
-            }).then(higherCount => higherCount + 1).catch(() => null);
+            }).then(betterCount => betterCount + 1).catch(() => null);
         });
 
         const ranks = await Promise.all(rankPromises);

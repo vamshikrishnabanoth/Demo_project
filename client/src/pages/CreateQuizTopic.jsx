@@ -53,7 +53,9 @@ export default function CreateQuizTopic() {
         if (analysis.recommendedQuestionCount !== undefined) {
             setRecommendedQuestionCount(analysis.recommendedQuestionCount);
             if (typeof analysis.recommendedQuestionCount === 'number' && analysis.recommendedQuestionCount > 0) {
-                setQuestionCount(prev => (prev === 10 ? analysis.recommendedQuestionCount : prev));
+                // Start at 10 (one post-class quiz within the 5-minute budget) unless the lecture supports fewer;
+                // the lecture's full capacity stays visible as "up to N" and the teacher can raise the count.
+                setQuestionCount(prev => (prev === 10 ? Math.min(10, analysis.recommendedQuestionCount) : prev));
             }
         }
         if (analysis.recommendedByDifficulty) setRecommendedByDifficulty(analysis.recommendedByDifficulty);
@@ -229,7 +231,14 @@ export default function CreateQuizTopic() {
         let cancelled = false;
         let tries = 0;
         const tick = async () => {
-            if (cancelled || tries++ > 40) return;
+            if (cancelled) return;
+            if (tries++ > 40) {
+                // Gave up after ~2 minutes: say so instead of showing "Preparing…" for ever (live site, 29 Nov).
+                setLectureModelData(prev => (prev && prev.id === lectureModelData.id
+                    ? { ...prev, teaching: { available: false, pending: false, reason: 'The teaching report is not ready. Questions can still be generated; open this lecture again later to see the report.' } }
+                    : prev));
+                return;
+            }
             try {
                 const res = await api.get(`/quiz/teaching-score/${lectureModelData.id}`);
                 if (!cancelled && res.data && !res.data.pending && res.data.teaching) {
@@ -1591,7 +1600,7 @@ export default function CreateQuizTopic() {
                             Kahoot <span className="text-[var(--text-accent)]">AI Studio</span>
                         </h1>
                         <p className="text-[var(--text-secondary)] mt-1 font-bold uppercase tracking-wider text-xs italic">
-                            Ground-truth AI MCQ Generator with automated source verification.
+                            Questions from what you taught, each checked against your lecture.
                         </p>
                     </div>
 
@@ -1843,7 +1852,7 @@ export default function CreateQuizTopic() {
                         <div className={`bg-amber-500/5 border-2 border-amber-500/40 rounded-2xl p-6 text-center flex flex-col items-center justify-center space-y-4 shadow-sm transition-all ${isGenerating ? 'pointer-events-none opacity-60' : ''}`}>
                             <div className="flex items-center justify-between w-full border-b pb-2.5 border-amber-500/20">
                                 <span className="text-[10px] font-black text-amber-800 uppercase tracking-widest flex items-center gap-1.5">
-                                    <Mic size={15} className="text-amber-600" /> Voice Audio Recording (4h Memory-Safe)
+                                    <Mic size={15} className="text-amber-600" /> Record your lecture (up to 4 hours)
                                 </span>
                                 {isOffline ? (
                                     <span className="text-[10px] font-black text-amber-800 bg-amber-100 px-2.5 py-0.5 rounded-full border border-amber-300 flex items-center gap-1">
@@ -1947,7 +1956,7 @@ export default function CreateQuizTopic() {
                                             Tap to Record Lecture
                                         </p>
                                         <p className="text-[10px] text-slate-600 font-bold uppercase tracking-wider mt-0.5">
-                                            Background tab & offline safe • Speech added to docket
+                                            Keeps recording if you switch tabs or lose the network
                                         </p>
                                     </div>
                                 </div>
@@ -2028,7 +2037,7 @@ export default function CreateQuizTopic() {
                             {inputs.length > 0 && (
                                 <div className="flex items-center justify-between mb-2 px-1">
                                     <span className="text-[10px] font-black uppercase tracking-wider text-slate-500">
-                                        Docket Materials ({inputs.length}) — Persisted to Account
+                                        Your materials ({inputs.length}), saved to your account
                                     </span>
                                     <button
                                         type="button"
@@ -2036,7 +2045,7 @@ export default function CreateQuizTopic() {
                                         className="text-[10px] font-black uppercase tracking-wider text-rose-500 hover:text-rose-700 hover:underline flex items-center gap-1 cursor-pointer transition-colors"
                                         title="Clear all materials from this account docket"
                                     >
-                                        <Trash2 size={12} /> Clear Docket
+                                        <Trash2 size={12} /> Remove all
                                     </button>
                                 </div>
                             )}
@@ -2256,7 +2265,7 @@ export default function CreateQuizTopic() {
                                                             ? Number(recVal)
                                                             : null;
                                                         if (targetRec && Number.isFinite(targetRec) && targetRec > 0) {
-                                                            setQuestionCount(Math.min(30, Math.max(1, targetRec)));
+                                                            setQuestionCount(Math.min(10, Math.max(1, targetRec)));
                                                         }
                                                     }}
                                                     className={`py-3 px-3 rounded-xl font-black text-xs uppercase tracking-wider transition-all duration-200 border-2 flex items-center justify-between ${
@@ -2327,7 +2336,7 @@ export default function CreateQuizTopic() {
                                     </div>
                                     <div className="flex-1 space-y-2">
                                         <div className="flex items-center justify-between">
-                                            <span className="text-xs font-black text-slate-700 uppercase tracking-wider">Target Count:</span>
+                                            <span className="text-xs font-black text-slate-700 uppercase tracking-wider">Number of questions:</span>
                                             <span className="text-lg font-black text-[var(--text-accent)] italic">{questionCount} MCQs</span>
                                         </div>
                                         <input

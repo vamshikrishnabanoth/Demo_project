@@ -15,11 +15,13 @@ import { playSoundEffect } from '../utils/soundEffects';
 function buildLadder(totalLevels) {
     const basePoints = [100, 200, 500, 800, 1200, 1800, 2500, 3200, 4000, 5000];
     return Array.from({ length: totalLevels }, (_, i) => {
-        const level = totalLevels - i; // descending
-        // Scale points evenly if fewer than 10 questions, otherwise use base
+        const level = totalLevels - i; // descending (listed top level first)
+        // Points rise with the level: Level 1 the smallest, the top level the largest. The index used to follow the
+        // list position, so Level 1 paid 5000 and Level 5 paid 100 (audit 29 Nov).
+        const step = level - 1;
         const pointIdx = totalLevels <= 10
-            ? Math.round(i * (basePoints.length - 1) / Math.max(totalLevels - 1, 1))
-            : i;
+            ? Math.round(step * (basePoints.length - 1) / Math.max(totalLevels - 1, 1))
+            : step;
         const points = basePoints[Math.min(pointIdx, basePoints.length - 1)];
         return { level, points, label: `Level ${level}` };
     });
@@ -121,7 +123,8 @@ export default function CyberQuest() {
         questionText: q.questionText || '',
         options: Array.isArray(q.options) ? q.options : ['Option A', 'Option B', 'Option C', 'Option D'],
         correctAnswer: q.correctAnswer || '',
-        explanation: q.explanation || 'No concept description supplied.'
+        explanation: q.explanation || 'No concept description supplied.',
+        points: Number(q.points) || 10 // the quiz's own points (dropped before, so every answer showed 10)
     }));
 
     // Total number of levels = total number of questions
@@ -136,13 +139,22 @@ export default function CyberQuest() {
         return crypto.randomUUID ? crypto.randomUUID() : (Math.random().toString(36).substring(2, 15) + Date.now().toString(36));
     });
     const hasSubmitted = useRef(false);
+    // Seconds spent on each question (all games used to save 0, so the report showed 0 s per question).
+    const shownAtRef = useRef(Date.now());
+    const answerTimesRef = useRef({});
     const [currentLevel, setCurrentLevel] = useState(1);
+    useEffect(() => { shownAtRef.current = Date.now(); }, [currentLevel]);
     const [score, setScore] = useState(0);
 
     // Lifeline Tracking
     const [used5050, setUsed5050] = useState(false);
     const [usedShield, setUsedShield] = useState(false);
     const [usedSkip, setUsedSkip] = useState(false);
+    // Three lives: a wrong answer costs one and the quest moves on (sudden death ended an assignment at the first
+    // slip, so the rest of the quiz was never answered and the result measured luck more than mastery).
+    const LIVES = 3;
+    const [lives, setLives] = useState(LIVES);
+    const [correctCount, setCorrectCount] = useState(0);
 
     // Active Lifeline State for current question
     const [shieldActive, setShieldActive] = useState(false);
@@ -162,7 +174,7 @@ export default function CyberQuest() {
     useEffect(() => {
         if ((gameStatus === 'victory' || gameStatus === 'gameover') && !hasSubmitted.current) {
             hasSubmitted.current = true;
-            const answeredCorrectly = gameStatus === 'victory' ? totalLevels : Math.max(0, currentLevel - 1);
+            const answeredCorrectly = correctCount;
             
             // 1. Submit gamification score
             api.post('/students/game-score', {
@@ -176,8 +188,9 @@ export default function CyberQuest() {
             // 2. If launched as an official quiz assessment, submit to quiz engine
             if (quizId) {
                 const payloadAnswers = questions.map((q, idx) => ({
-                    selectedOption: userAnswers[idx] || (idx < answeredCorrectly ? q.correctAnswer : ''),
-                    timeTaken: 0
+                    // Only what the student answered; unanswered or skipped stays empty (no reconstructed answers).
+                    selectedOption: userAnswers[idx] || '',
+                    timeTaken: answerTimesRef.current[idx] || 0
                 }));
                 api.post('/quiz/submit', {
                     quizId,
@@ -185,7 +198,7 @@ export default function CyberQuest() {
                 }).catch(err => console.error('Failed to submit quiz attempt:', err));
             }
         }
-    }, [gameStatus, currentLevel, sessionId, quizId, questions, userAnswers]);
+    }, [gameStatus, currentLevel, correctCount, sessionId, quizId, questions, userAnswers]);
 
     // ── Synthesized Sound Effects (Memory-safe singleton) ─────────────────
     const playSound = useCallback((type) => {
@@ -212,6 +225,7 @@ export default function CyberQuest() {
     const handleSelectOption = (option) => {
         if (feedbackState !== null) return; // block multiple fast clicks
         setSelectedOption(option);
+        answerTimesRef.current[currentLevel - 1] = Math.round((Date.now() - shownAtRef.current) / 1000);
         setUserAnswers(prev => ({ ...prev, [currentLevel - 1]: option }));
 
         const isCorrect = option === activeQuestion.correctAnswer;
@@ -221,9 +235,11 @@ export default function CyberQuest() {
             playSound('correct');
             confetti({ particleCount: 25, spread: 40, origin: { y: 0.8 } });
 
-            // Calculate score addition based on level points
-            const currentPoints = LADDER.find(l => l.level === currentLevel)?.points || 100;
+            // One score everywhere: the quiz's own points for a correct answer, the same number the report saves
+            // (the ladder's game points, e.g. 10500, never matched the saved result).
+            const currentPoints = Number(activeQuestion.points) || 10;
 
+            setCorrectCount(c => c + 1);
             setTimeout(() => {
                 setScore(prev => prev + currentPoints);
                 
@@ -267,9 +283,21 @@ export default function CyberQuest() {
             } else {
                 setFeedbackState('incorrect');
                 playSound('wrong');
+                const left = lives - 1;
+                setLives(left);
 
                 setTimeout(() => {
-                    setGameStatus('gameover');
+                    if (left <= 0) {
+                        setGameStatus('gameover');
+                    } else if (currentLevel < totalLevels) {
+                        setCurrentLevel(prev => prev + 1);
+                        setSelectedOption(null);
+                        setFeedbackState(null);
+                        setEliminatedOptions([]);
+                        setShieldActive(false);
+                    } else {
+                        setGameStatus('victory'); // finished every question with lives left
+                    }
                 }, 2000);
             }
         }
@@ -303,8 +331,9 @@ export default function CyberQuest() {
 
         setFeedbackState('correct');
         playSound('correct');
-        setUserAnswers(prev => ({ ...prev, [currentLevel - 1]: activeQuestion.correctAnswer }));
-        const currentPoints = LADDER.find(l => l.level === currentLevel)?.points || 100;
+        // A skipped question is unanswered in the saved result and earns no points (it used to be saved as correct).
+        setUserAnswers(prev => ({ ...prev, [currentLevel - 1]: '' }));
+        const currentPoints = 0;
         setUsedSkip(true);
 
         setTimeout(() => {
@@ -328,6 +357,8 @@ export default function CyberQuest() {
     const handleReset = () => {
         setCurrentLevel(1);
         setScore(0);
+        setLives(LIVES);
+        setCorrectCount(0);
         setUsed5050(false);
         setUsedShield(false);
         setUsedSkip(false);
@@ -407,7 +438,7 @@ export default function CyberQuest() {
                                     <h2 className="text-4xl sm:text-5xl font-black italic uppercase tracking-tighter">
                                         <span className="text-white drop-shadow-[0_0_20px_rgba(255,255,255,0.4)]">CYBER</span> <span className="text-cyan-400 drop-shadow-[0_0_25px_rgba(6,182,212,0.6)]">QUEST</span>
                                     </h2>
-                                    <p className="text-slate-300 font-bold uppercase tracking-[0.3em] text-xs">The Ultimate Progressive MCQ Battle</p>
+                                    <p className="text-slate-300 font-bold uppercase tracking-[0.3em] text-xs">Climb the levels; you have 3 lives</p>
                                 </div>
 
                                 <div className="p-5 rounded-2xl bg-[#13192b] border border-white/10 text-left text-xs leading-relaxed text-slate-200 max-w-sm mx-auto space-y-3">
@@ -527,8 +558,8 @@ export default function CyberQuest() {
                                 {/* Interactive Lifelines Panel */}
                                 <div className="bg-[#0e1424]/90 backdrop-blur-2xl border border-white/10 rounded-3xl p-5 shadow-lg flex flex-col md:flex-row gap-4 items-center justify-between">
                                     <div className="text-center md:text-left">
-                                        <h4 className="font-black text-xs uppercase tracking-widest text-slate-200">Available Cyber Lifelines</h4>
-                                        <p className="text-[10px] text-slate-400 font-bold uppercase mt-1">Utilize each emergency lifeline once per game</p>
+                                        <h4 className="font-black text-xs uppercase tracking-widest text-slate-200">Lifelines · Lives {'♥'.repeat(Math.max(0, lives))}{'♡'.repeat(Math.max(0, LIVES - lives))}</h4>
+                                        <p className="text-[10px] text-slate-400 font-bold uppercase mt-1">Each lifeline can be used once</p>
                                     </div>
 
                                     <div className="flex gap-4 w-full md:w-auto">
@@ -582,7 +613,7 @@ export default function CyberQuest() {
                             {/* Animated Progression Points Ladder (Right 1 column) */}
                             <div className="bg-[#0e1424]/90 backdrop-blur-2xl border border-white/10 rounded-3xl p-6 shadow-xl flex flex-col justify-between relative overflow-hidden group">
                                 <div className="border-b border-white/10 pb-4 mb-4">
-                                    <h4 className="font-black text-xs uppercase tracking-widest text-slate-200 text-center">Score Escalation Ladder</h4>
+                                    <h4 className="font-black text-xs uppercase tracking-widest text-slate-200 text-center">Levels</h4>
                                 </div>
 
                                 <div className="flex-1 flex flex-col gap-2.5 justify-center">
@@ -610,7 +641,7 @@ export default function CyberQuest() {
                                                     {isCompleted && <CheckCircle size={10} className="text-emerald-400" />}
                                                     <span>{item.label}</span>
                                                 </span>
-                                                <span className="font-mono text-[10px] font-black">{item.points} pts</span>
+                                                <span className="font-mono text-[10px] font-black">Q{item.level}</span>
                                             </motion.div>
                                         );
                                     })}
@@ -639,9 +670,9 @@ export default function CyberQuest() {
 
                                 <div className="space-y-2">
                                     <h2 className="text-4xl sm:text-5xl font-black italic uppercase tracking-tighter" style={{ color: '#10b981', textShadow: '0 0 30px rgba(16,185,129,0.7), 0 0 60px rgba(16,185,129,0.3)' }}>
-                                        QUEST CHAMPION!
+                                        {correctCount === totalLevels ? 'Quest champion!' : 'Quest finished'}
                                     </h2>
-                                    <p className="font-bold uppercase tracking-[0.2em] text-[11px]" style={{ color: '#e2e8f0' }}>You have successfully conquered all {totalLevels} security matrix grids</p>
+                                    <p className="font-bold uppercase tracking-[0.2em] text-[11px]" style={{ color: '#e2e8f0' }}>{correctCount === totalLevels ? `All ${totalLevels} questions right` : `${correctCount} of ${totalLevels} right · check the report for the others`}</p>
                                 </div>
 
                                 <div className="grid grid-cols-2 gap-4 max-w-sm mx-auto my-6">
@@ -650,8 +681,8 @@ export default function CyberQuest() {
                                         <p className="text-2xl font-mono font-black mt-1" style={{ color: '#34d399' }}>{score}</p>
                                     </div>
                                     <div className="p-4 rounded-xl" style={{ background: 'rgba(255,255,255,0.07)', border: '1px solid rgba(255,255,255,0.15)' }}>
-                                        <p className="text-[10px] font-black uppercase tracking-wider mb-1" style={{ color: '#94a3b8' }}>Completed</p>
-                                        <p className="text-2xl font-mono font-black mt-1" style={{ color: '#ffffff' }}>{totalLevels} / {totalLevels}</p>
+                                        <p className="text-[10px] font-black uppercase tracking-wider mb-1" style={{ color: '#94a3b8' }}>Correct</p>
+                                        <p className="text-2xl font-mono font-black mt-1" style={{ color: '#ffffff' }}>{correctCount} / {totalLevels}</p>
                                     </div>
                                 </div>
 
@@ -670,7 +701,7 @@ export default function CyberQuest() {
                                                 className="flex-1 h-14 rounded-2xl font-black text-sm italic uppercase tracking-wider active:scale-95 transition-all cursor-pointer hover:opacity-90"
                                                 style={{ background: '#334155', color: '#ffffff', border: '1px solid #475569', boxShadow: '0 4px 12px rgba(0,0,0,0.4)' }}
                                             >
-                                                Games Arena
+                                                Back to quizzes
                                             </button>
                                         </>
                                     ) : (
@@ -715,19 +746,19 @@ export default function CyberQuest() {
 
                                 <div className="space-y-2">
                                     <h2 className="text-4xl sm:text-5xl font-black italic uppercase tracking-tighter" style={{ color: '#ff4444', textShadow: '0 0 30px rgba(239,68,68,0.7), 0 0 60px rgba(239,68,68,0.3)' }}>
-                                        SYSTEM CRASH!
+                                        Game over
                                     </h2>
-                                    <p className="font-bold uppercase tracking-[0.2em] text-[11px]" style={{ color: '#e2e8f0' }}>Your neural matrix connection has collapsed</p>
+                                    <p className="font-bold uppercase tracking-[0.2em] text-[11px]" style={{ color: '#e2e8f0' }}>All 3 lives used. Check the report to see the right answers.</p>
                                 </div>
 
                                 <div className="grid grid-cols-2 gap-4 max-w-sm mx-auto my-6">
                                     <div className="p-4 rounded-xl" style={{ background: 'rgba(255,255,255,0.07)', border: '1px solid rgba(255,255,255,0.15)' }}>
-                                        <p className="text-[10px] font-black uppercase tracking-wider mb-1" style={{ color: '#94a3b8' }}>Acquired Score</p>
+                                        <p className="text-[10px] font-black uppercase tracking-wider mb-1" style={{ color: '#94a3b8' }}>Score</p>
                                         <p className="text-2xl font-mono font-black mt-1" style={{ color: '#f87171' }}>{score}</p>
                                     </div>
                                     <div className="p-4 rounded-xl" style={{ background: 'rgba(255,255,255,0.07)', border: '1px solid rgba(255,255,255,0.15)' }}>
-                                        <p className="text-[10px] font-black uppercase tracking-wider mb-1" style={{ color: '#94a3b8' }}>Highest Level</p>
-                                        <p className="text-2xl font-mono font-black mt-1" style={{ color: '#ffffff' }}>Level {currentLevel}</p>
+                                        <p className="text-[10px] font-black uppercase tracking-wider mb-1" style={{ color: '#94a3b8' }}>Correct</p>
+                                        <p className="text-2xl font-mono font-black mt-1" style={{ color: '#ffffff' }}>{correctCount} / {totalLevels}</p>
                                     </div>
                                 </div>
 
@@ -746,7 +777,7 @@ export default function CyberQuest() {
                                                 className="flex-1 h-14 rounded-2xl font-black text-sm italic uppercase tracking-wider active:scale-95 transition-all cursor-pointer hover:opacity-90"
                                                 style={{ background: '#334155', color: '#ffffff', border: '1px solid #475569', boxShadow: '0 4px 12px rgba(0,0,0,0.4)' }}
                                             >
-                                                Games Arena
+                                                Back to quizzes
                                             </button>
                                         </>
                                     ) : (

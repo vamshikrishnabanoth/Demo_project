@@ -1,7 +1,7 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 
-export default function WaitingRoomLoader({ message = 'Joining Arena...' }) {
+export default function WaitingRoomLoader({ message = 'Loading...', subtitle = 'Connecting' }) {
   const textLetters = Array.from(message);
 
   const textContainer = {
@@ -58,7 +58,7 @@ export default function WaitingRoomLoader({ message = 'Joining Arena...' }) {
             <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
           </span>
           <span className="text-[10px] font-black text-[#555555] uppercase tracking-[0.2em]">
-            Connecting to Arena Session
+            {subtitle}
           </span>
         </div>
       </motion.div>

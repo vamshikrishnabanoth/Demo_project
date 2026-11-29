@@ -18,7 +18,7 @@ const ProtectedRoute = ({ children, roles = [], allowNone = false }) => {
 
     // While auth is being restored from localStorage, show the premium WaitingRoomLoader
     if (loading) {
-        return <WaitingRoomLoader message="Securing session..." />;
+        return <WaitingRoomLoader message="Loading..." subtitle="Signing you in" />;
     }
 
     // If a connection or server cold start error occurred during hydration, display the connection error page
