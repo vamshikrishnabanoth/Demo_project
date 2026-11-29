@@ -54,7 +54,10 @@ export function gameFit(questions) {
     };
 
     let recommended, reason;
-    if (deep >= 0.4 || longRead > 0.5) {
+    if (!qs.length) {
+        recommended = 'cyber_quest';
+        reason = 'Add questions to get a recommendation.';
+    } else if (deep >= 0.4 || longRead > 0.5) {
         recommended = 'cyber_quest';
         reason = 'Most questions need reasoning (Medium/Hard, code or long scenarios), so every question should get full attention.';
     } else if (fits.match_up.ok && shortShare === 1 && qs.length <= 12) {

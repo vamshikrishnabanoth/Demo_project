@@ -444,7 +444,7 @@ export default function CyberQuest() {
                                 <div className="p-5 rounded-2xl bg-[#13192b] border border-white/10 text-left text-xs leading-relaxed text-slate-200 max-w-sm mx-auto space-y-3">
                                     <p className="font-black text-center uppercase tracking-wider text-cyan-400 text-sm mb-1 flex items-center justify-center gap-2"><Gamepad2 size={16} aria-hidden="true" /> Game Manual</p>
                                     <p><Shield size={14} className="inline mr-1" aria-hidden="true" /> <b>{totalLevels} Progressive Levels:</b> Harder questions mean more points.</p>
-                                    <p><XIcon size={14} className="inline mr-1" aria-hidden="true" /> <b>One Mistake Ends the Game:</b> UNLESS you activate the Shield.</p>
+                                    <p><XIcon size={14} className="inline mr-1" aria-hidden="true" /> <b>3 Lives:</b> a wrong answer costs one life and you move to the next question; the Shield blocks one wrong answer.</p>
                                     <p><Sparkles size={14} className="inline mr-1" aria-hidden="true" /> <b>3 Cyber Lifelines:</b> 50:50, Shield, and Skip can be used once each.</p>
                                 </div>
 
@@ -808,8 +808,8 @@ export default function CyberQuest() {
 
             {/* STATUS ROW footer */}
             <footer className="max-w-7xl mx-auto w-full px-6 flex justify-between items-center border-t border-white/5 pt-4 text-[9px] text-slate-500 font-bold uppercase tracking-widest relative z-50">
-                <span>Cyber Quest Engine v1.0.0</span>
-                <span>Active Encapsulation Secure</span>
+                <span>Cyber Quest</span>
+                <span>Every game saves the same score</span>
             </footer>
 
         </div>
