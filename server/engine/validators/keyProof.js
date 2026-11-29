@@ -192,6 +192,18 @@ function quoteProblem(q, quote, lecture, computedProof) {
   return aboutStem >= 2 ? null : 'the cited quote does not support the key';
 }
 
+/** A quote is about the question when it shares a content word with the stem or the key (KEY_PROOF_QUOTE_RELEVANCE=off disables, for measuring). */
+function quoteAboutQuestion(q, quote) {
+  if (process.env.KEY_PROOF_QUOTE_RELEVANCE === 'off') return true;
+  // A formula shares no words with a question about it (S09: "η = P_shaft / (P_shaft + losses)" for "what does the
+  // denominator represent?"); an off-topic quote is speech, not a formula. Measured on 256 proven questions (30 Nov):
+  // without this exemption 1 flag, that formula; with it 0.
+  if (/\\frac|\\eta|[=^]|_\{/.test(String(quote || ''))) return true;
+  const qw = new Set(contentWords(quote));
+  const key = String((q.options || [])[keyIndex(q)] ?? '');
+  return [...new Set(contentWords(`${stemOf(q)} ${key}`))].some(w => qw.has(w));
+}
+
 function buildPrompt(list, lm, notes = []) {
   const body = list.map((q, i) => {
     const passage = passageFor(q, lm);
@@ -363,7 +375,9 @@ async function proveQuestions(questions, lm, deps = {}) {
     // the word-overlap test refused taught keys stated in other words (D06 probe, 28 Nov: 3 of 4 such refusals).
     // A quote that is not in the lecture, or no quote at all, still fails.
     const lectureChoseKey = !p.computed && process.env.KEY_PROOF_LECTURE !== 'off';
-    if (qp === 'the cited quote does not support the key' && lectureChoseKey) return null;
+    // ...but the quote must still be about this question: a verbatim sentence on something else passed before
+    // (live, 29 Nov: "what does aggressive decoding do?" quoted "when I talk I really don't want anybody to talk").
+    if (qp === 'the cited quote does not support the key' && lectureChoseKey) return quoteAboutQuestion(q, p.quote) ? null : ['GROUNDING', 'the cited quote is about something else'];
     return qp ? ['GROUNDING', qp] : null;
   };
   const accept = (q, p, res) => {
@@ -455,4 +469,4 @@ async function proveQuestions(questions, lm, deps = {}) {
   return { proven, rejected, model };
 }
 
-module.exports = { proveQuestions, isComputable, runSolver, optionsMatching, quoteProblem, excerptsFor, _buildPrompt: buildPrompt };
+module.exports = { proveQuestions, isComputable, runSolver, optionsMatching, quoteProblem, quoteAboutQuestion, excerptsFor, _buildPrompt: buildPrompt };

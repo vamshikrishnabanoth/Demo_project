@@ -791,6 +791,18 @@ const ang = (type, difficulty) => ({ type, difficulty, focus: `${type} ${difficu
     assert.strictEqual(closedWorldProblems({ question: 'Why is a chunk size of 1000 characters with 200 characters of overlap used?', options: opts, correctAnswer: opts[0] }, lm).length, 0, 'taught lengths pass');
   });
 
+  await test('D53', 'proof: a verbatim quote must be about the question (live 29 Nov "aggressive decoding" quoted classroom talk); formula quotes pass', async () => {
+    const k = require('../engine/validators/keyProof');
+    const q = { question: 'What does aggressive decoding do during text generation?', options: ['Generates only punctuation tokens.', 'Generates one token at a time, allowing punctuation based on context.', 'Generates characters instead of tokens.', 'Generates all tokens in parallel.'], correctAnswer: 'Generates one token at a time, allowing punctuation based on context.' };
+    assert.strictEqual(k.quoteAboutQuestion(q, "See, when I talk I really don't want anybody to talk I have been telling this for so long now."), false, 'off-topic quote refused');
+    assert.strictEqual(k.quoteAboutQuestion(q, 'the model generates one token after another and decides punctuation from the context'), true);
+    const m = { question: 'In the efficiency calculation shown, what does the denominator represent?', options: ['The total electrical input power to the motor', 'x', 'y', 'z'], correctAnswer: 'The total electrical input power to the motor' };
+    assert.strictEqual(k.quoteAboutQuestion(m, '$\\%\\eta = \\frac{P_{\\text{shaft}}}{P_{\\text{shaft}} + (P_c + P_{I^2R})} \\times 100$'), true, 'S09 formula quote passes');
+    const lm = { units: [], blocks: [{ text: "See, when I talk I really don't want anybody to talk I have been telling this for so long now. Autoregressive decoding generates one token at a time." }] };
+    const r = await k.proveQuestions([{ ...q, blindCheck: { status: 'AGREES' } }], lm, { retryWaitMs: 1, callJson: async () => ({ model: 's', data: { proofs: [{ q: 1, answer: 'B', lecture: 'B', quote: "See, when I talk I really don't want anybody to talk I have been telling this for so long now." }] } }) });
+    assert.strictEqual(r.proven.length, 0, 'not delivered with an off-topic quote');
+  });
+
   const failed = results.filter(r => !r.ok);
   console.log(`\n${results.length - failed.length}/${results.length} passed`);
   process.exit(failed.length ? 1 : 0);
