@@ -1034,7 +1034,10 @@ const generateQuestions = async (type, content, count = 5, difficulty = 'Medium'
     // then; no check is skipped to meet it, the notice reports what was left. A replacement (count 1) inherits none.
     const genStartedAt = Date.now();
     const QUIZ_BUDGET_MS = Math.max(30000, parseInt(process.env.QUIZ_TIME_BUDGET_MS, 10) || 120000);
-    const timeLeft = () => QUIZ_BUDGET_MS - (Date.now() - genStartedAt);
+    // The budget clock starts once the lecture is read (below); a first read after a reading-version bump took most of
+    // the 2 minutes and left 6 of 10 delivered (live, 29 Nov).
+    let budgetStartedAt = genStartedAt;
+    const timeLeft = () => QUIZ_BUDGET_MS - (Date.now() - budgetStartedAt);
     try {
         console.log(`🚀 [Baseline v1.0] Executing 3-Agent Pipeline: ${type || 'multi-input'} | Count: ${count} | Style: ${questionStyle}`);
 
@@ -1210,6 +1213,7 @@ const generateQuestions = async (type, content, count = 5, difficulty = 'Medium'
         }
         // Lecture-wide calibration for a reading saved before calibration existed (runs once, then saved with it).
         await lectureModel.ensureCalibrated(lm);
+        budgetStartedAt = Date.now();
         // Topic-only input: questions come from the reference notes, written like any material.
         if (lm.isTopicNotes) {
             sessionInputs.documentTexts = [lm.notesText];
@@ -1345,7 +1349,7 @@ const generateQuestions = async (type, content, count = 5, difficulty = 'Medium'
         }
         // ── Steps 4-5 WRITE and CHECK EACH (engine/mcq/lecturePipeline.js); steps 6-8 follow below.
         if (lmOptions.replace && lmOptions.writeHint) sessionInputs.writeHint = String(lmOptions.writeHint).slice(0, 700);
-        if (!(lectureModelId && typeof lectureModelId === 'object' && lectureModelId.replace)) sessionInputs.writeDeadlineAt = genStartedAt + Math.round(0.55 * QUIZ_BUDGET_MS);
+        if (!(lectureModelId && typeof lectureModelId === 'object' && lectureModelId.replace)) sessionInputs.writeDeadlineAt = budgetStartedAt + Math.round(0.55 * QUIZ_BUDGET_MS);
         const result = await lecturePipeline.run(sessionInputs, lm, progressCallback);
         // When the request exceeded what the lecture supports, say so first (before any quality-check detail).
         const lmPlanInfo = sessionInputs.lectureModelPlan;
@@ -1455,7 +1459,8 @@ const generateQuestions = async (type, content, count = 5, difficulty = 'Medium'
                 // Hard requests: within the 2-minute budget the replacement rounds that would write deeper questions rarely
                 // run, so a correct, proven question that needs only one reasoning step keeps its slot under its true label
                 // (relabelled Medium and reported) instead of leaving the slot empty (S04/C01/D06: Hard 0 of 5).
-                const firstDepth = String(difficulty || '').toLowerCase() === 'hard' && process.env.HARD_FIRST_PASS_STRICT !== 'true' ? 'relabel' : undefined;
+                // Balanced too: a correct question too shallow for Medium is a good Easy question; dropping it left slots empty.
+                const firstDepth = /^(hard|balanced|mixed)$/.test(String(difficulty || '').toLowerCase()) && process.env.HARD_FIRST_PASS_STRICT !== 'true' ? 'relabel' : undefined;
                 const gate = await runGate(result.questions, Array.isArray(lmOptions.gateContext) ? lmOptions.gateContext : [], firstDepth);
                 // Extra Hard candidates were written (lecturePipeline): keep the requested number, at most the planned
                 // number of Hard ones, in plan order; the rest are set aside (not rejected for quality).

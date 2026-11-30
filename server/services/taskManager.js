@@ -324,6 +324,8 @@ function updateTaskStage(taskId, stage, label, representationMode) {
   }
 
   if (label) {
+    // Seconds from Generate to the start of each step, so a slow step on the live server can be seen (GET status).
+    if (label !== task.stageLabel) (task.stageTimes = task.stageTimes || []).push({ step: label, atSec: Math.round((Date.now() - new Date(task.createdAt || Date.now()).getTime()) / 1000) });
     task.stageLabel = label;
   }
   if (representationMode) {
@@ -365,6 +367,7 @@ function completeTask(taskId, result) {
   task.state = TaskStates.COMPLETED;
   task.stage = 7;
   task.progressPct = 100;
+  (task.stageTimes = task.stageTimes || []).push({ step: 'Completed', atSec: Math.round((Date.now() - task.createdAt) / 1000) });
   task.stageLabel = 'Completed';
   task.completedAt = Date.now();
   task.result = result;

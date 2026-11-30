@@ -2281,7 +2281,7 @@ export default function CreateQuizTopic() {
                                                     </span>
                                                     {isEvidenceLimited ? (
                                                         <span className="text-[9px] px-1.5 py-0.5 rounded font-black tracking-normal bg-slate-200/80 text-slate-500 border border-slate-300">
-                                                            0 Qs (Evidence Limited)
+                                                            Not enough in this lecture
                                                         </span>
                                                     ) : (recVal !== null && recVal !== undefined && (
                                                         <span className={`text-[10px] px-2 py-0.5 rounded-lg font-black tracking-normal ${
@@ -2289,7 +2289,7 @@ export default function CreateQuizTopic() {
                                                                 ? 'bg-white/25 text-white'
                                                                 : 'bg-orange-100 text-orange-800'
                                                         }`}>
-                                                            {recVal} Qs
+                                                            Up to {recVal}
                                                         </span>
                                                     ))}
                                                 </button>

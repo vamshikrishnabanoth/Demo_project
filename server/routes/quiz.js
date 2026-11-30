@@ -433,6 +433,7 @@ router.get('/generate/status/:taskId', auth, (req, res) => {
             representation_mode: task.representation_mode || (task.result && task.result.representation_mode) || null,
             stages: task.stages || (task.result && task.result.stages) || [],
             stageMap: task.stageMap || (task.result && task.result.stageMap) || {},
+            stageTimes: task.stageTimes || [],
             liveArtifacts: task.liveArtifacts || (task.result && task.result.liveArtifacts) || {},
             result: task.result,
         });
