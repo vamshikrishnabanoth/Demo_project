@@ -46,9 +46,7 @@ async function mapLimited(items, limit, fn) {
 function writeConcurrency() {
   if (process.env.WRITE_CONCURRENCY) return Math.max(1, parseInt(process.env.WRITE_CONCURRENCY, 10) || 1);
   const keys = Object.keys(process.env).filter(k => /^GROQ_(API_)?KEY/.test(k) && String(process.env[k] || '').length > 10).length;
-  // Round up: the live server has 3 keys, and floor(3/2) = 1 wrote every batch one after another (live 30 Nov:
-  // writing 176 s of a 229 s quiz, checks 49 s).
-  return Math.max(1, Math.min(4, Math.ceil(keys / 2) || 1));
+  return Math.max(1, Math.min(4, Math.floor(keys / 2) || 1));
 }
 
 /** Step 3 -> 4: a planned point (lectureModel.toTeachingUnits) becomes a writing target. Order is kept (T01.., R01..). */
