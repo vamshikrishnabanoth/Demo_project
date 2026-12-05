@@ -1592,6 +1592,12 @@ const generateQuestions = async (type, content, count = 5, difficulty = 'Medium'
                     result.notice = result.notice ? `${result.notice} ${ln}` : ln;
                     result.lectureFlags = lectureFlags;
                 }
+                // Words the speech recogniser misheard and the reader corrected (speechTermRepair): the teacher sees them.
+                if (lmForGate && Array.isArray(lmForGate.speechRepairs) && lmForGate.speechRepairs.length) {
+                    const sn = require('../engine/intelligence/speechTermRepair').describeRepairs(lmForGate.speechRepairs);
+                    result.notice = result.notice ? `${result.notice} ${sn}` : sn;
+                    result.speechRepairs = lmForGate.speechRepairs;
+                }
                 // Coverage: share of the lecture's teaching points that this quiz asks about.
                 if (lmForGate && Array.isArray(lmForGate.units) && lmForGate.units.length) {
                     const asked = new Set(accepted.map(q => q.lectureSource && q.lectureSource.unitId).filter(Boolean));

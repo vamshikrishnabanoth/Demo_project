@@ -846,6 +846,46 @@ const ang = (type, difficulty) => ({ type, difficulty, focus: `${type} ${difficu
     assert.strictEqual(twice.row.unlockedPerks.length, 1);
   });
 
+  await test('D55', 'speech repair: a model proposes, code decides (S04 "climb edge", live "aggressive decoding")', async () => {
+    const rep = require('../engine/intelligence/speechTermRepair');
+    // Sound-alike test on real slips and on different terms that must not be swapped.
+    for (const [a, b] of [['climb edge', 'claim edge'], ['aggressive decoding', 'autoregressive decoding'], ['shade memory', 'shared memory'], ['circular weight', 'circular wait']]) {
+      assert.ok(rep.soundsAlike(a, b), `${a} ~ ${b}`);
+    }
+    for (const [a, b] of [['stack', 'queue'], ['process', 'thread'], ['request edge', 'claim edge'], ['deadlock', 'livelock']]) {
+      assert.ok(!rep.soundsAlike(a, b), `${a} !~ ${b}`);
+    }
+    const speech = 'The first edge is climb edge. A claim edge becomes a request edge. Avoid circular weight. We use a stack here.';
+    const { accepted, refused } = rep.decide([
+      { heard: 'climb edge', meant: 'claim edge', sure: true },          // supported by the speech itself
+      { heard: 'circular weight', meant: 'circular wait', sure: true },  // model is sure, sounds alike
+      { heard: 'circular weight', meant: 'circular wait', sure: true },  // duplicate proposal ignored
+      { heard: 'stack', meant: 'queue', sure: true },                    // different term: does not sound alike
+      { heard: 'missing words', meant: 'mixing words', sure: true },     // not in the transcript
+      { heard: 'request edge', meant: 'request H', sure: false },        // unsupported and does not sound alike
+      { heard: 'peanut', meant: 'P0', sure: true }                       // numbers/code never changed
+    ], { speech, material: '' });
+    assert.deepStrictEqual(accepted.map(r => r.heard).sort(), ['circular weight', 'climb edge']);
+    assert.strictEqual(accepted.find(r => r.heard === 'climb edge').support, 'speech');
+    assert.ok(refused.some(r => r.heard === 'stack' && /sound/.test(r.why)));
+    assert.ok(refused.some(r => r.heard === 'peanut' && /code/.test(r.why)));
+    // The teacher's material wins: if the slides use the heard words, they are not a slip.
+    const m = rep.decide([{ heard: 'climb edge', meant: 'claim edge', sure: true }], { speech, material: 'Slide 4: climb edge' });
+    assert.strictEqual(m.accepted.length, 0);
+    // Case kept, whole words only.
+    assert.strictEqual(rep.applyAll('Climb edge, climb edges, climb edge.', [{ heard: 'climb edge', meant: 'claim edge' }]), 'Claim edge, climb edges, claim edge.');
+    // Untimed text is material, never changed; the model is not even called.
+    let called = 0;
+    const out = await rep.repairSpeech({ text: speech.repeat(5), segments: [] }, { callJson: async () => { called++; return { data: { repairs: [] } }; } });
+    assert.strictEqual(called, 0); assert.strictEqual(out.repairs.length, 0);
+    // Timed speech: repaired in the text and in every segment.
+    const segs = [{ start: 0, end: 5, text: 'The first edge is climb edge. '.repeat(8) }, { start: 5, end: 9, text: 'So climb edge is dotted.' }];
+    const r2 = await rep.repairSpeech({ text: segs.map(s => s.text).join(' '), segments: segs }, { callJson: async () => ({ data: { repairs: [{ heard: 'climb edge', meant: 'claim edge', sure: true }] } }) });
+    assert.strictEqual(r2.repairs.length, 1);
+    assert.ok(r2.segments.every(s => !/climb/.test(s.text)) && /claim edge is dotted/.test(r2.segments[1].text));
+    assert.ok(/climb edge" → "claim edge"/.test(rep.describeRepairs(r2.repairs)));
+  });
+
   const failed = results.filter(r => !r.ok);
   console.log(`\n${results.length - failed.length}/${results.length} passed`);
   process.exit(failed.length ? 1 : 0);

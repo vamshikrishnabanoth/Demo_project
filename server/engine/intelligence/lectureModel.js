@@ -662,7 +662,12 @@ Every rating must cite at least one evidence id from the lists above. For accura
  */
 async function buildLectureModel(opts = {}) {
   const t0 = Date.now();
-  const { text = '', segments = [], documents = [], title = '', modality = null, forceRefresh = false } = opts;
+  const { documents = [], title = '', modality = null, forceRefresh = false } = opts;
+  // Speech-recognition slips in technical terms are repaired before reading, so the reading, the quotes and the
+  // proof all use the corrected words (ISSUES J, P, Z). Every repair is reported to the teacher.
+  const repaired = await require('./speechTermRepair').repairSpeech({ text: opts.text || '', segments: opts.segments || [], documents, title }, { readCache, writeCache, version: MODEL_VERSION })
+    .catch(() => ({ text: opts.text || '', segments: opts.segments || [], repairs: [] }));
+  const { text, segments } = repaired;
   const { speech, material, timed } = buildBlocks({ text, segments, documents });
   const allBlocks = [...speech, ...material];
   if (allBlocks.length === 0) {
@@ -972,6 +977,7 @@ async function buildLectureModel(opts = {}) {
     calibration,
     teaching,
     teachingStyle: null,
+    speechRepairs: repaired.repairs || [],
     incomplete: unreadParts.length ? { unreadParts, message: `Part of the input could not be read because the analysis service was busy (${unreadParts.join('; ')}). Retry to include it.` } : null,
     blocks: allBlocks.map(b => ({ id: b.id, source: b.source, start: b.start, end: b.end, slide: b.slide || null, kind: b.kind || null, label: b.label || null, text: b.text })),
     audit: {
