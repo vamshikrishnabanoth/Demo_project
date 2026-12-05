@@ -160,7 +160,7 @@ export default function StudentDashboard() {
         if (currentPts < cost) return toast.error('Not enough points to redeem this perk!');
         setRedeeming(true);
         try {
-            const res = await api.post('/students/redeem-perk', { perkId, perkName, cost });
+            const res = await api.post('/students/redeem-perk', { perkId }); // the server sets the price
             const remaining = res.data.remainingPoints ?? Math.max(0, currentPts - cost);
             setPoints(remaining);
             const newPerk = res.data.perk;

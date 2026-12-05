@@ -3,6 +3,7 @@ const router = express.Router();
 const auth = require('../middleware/authMiddleware');
 const prisma = require('../lib/prisma');
 const { getCache, setCache } = require('../lib/cache');
+const { redeemPerk, PerkError } = require('../config/perks');
 
 // @route   GET api/students/branches
 // @desc    Fetch unique branches directly from database student records (Cached for 5 minutes)
@@ -621,60 +622,14 @@ router.post('/game-score', auth, async (req, res) => {
 
 
 // @route   POST api/students/redeem-perk
-// @desc    Redeem a gamification perk using Points
+// @desc    Redeem a gamification perk using Points. The price comes from server/config/perks.js, never the request.
 router.post('/redeem-perk', auth, async (req, res) => {
     try {
-        const { perkId, perkName, cost } = req.body;
-
-        const user = await prisma.user.findUnique({ where: { id: req.user.id } });
-        if (!user) return res.status(404).json({ msg: 'User not found' });
-
-        if (user.points < cost) {
-            return res.status(400).json({ msg: 'Insufficient points to redeem this perk.' });
-        }
-        
-        const unlockedPerks = Array.isArray(user.unlockedPerks) ? user.unlockedPerks : [];
-        
-        const crypto = require('crypto');
-        const uniqueId = 'PRK-' + crypto.randomBytes(3).toString('hex').toUpperCase() + '-' + crypto.randomBytes(3).toString('hex').toUpperCase();
-
-        const expiryDate = new Date();
-        expiryDate.setDate(expiryDate.getDate() + 7);
-
-        const newPerk = {
-            id: perkId,
-            name: perkName,
-            redeemedAt: new Date(),
-            uniqueId: uniqueId,
-            expiryDate: expiryDate,
-            status: 'UNUSED',
-            downloaded: false
-        };
-
-        unlockedPerks.push(newPerk);
-
-        const updates = {
-            points: { decrement: cost },
-            unlockedPerks: unlockedPerks
-        };
-        
-        if (perkId === 'perk_att') {
-            updates.attendancePct = { increment: 5.0 };
-        }
-
-        const updatedUser = await prisma.user.update({
-            where: { id: user.id },
-            data: updates
-        });
-
-        res.json({
-            msg: 'Perk redeemed successfully!',
-            perk: newPerk,
-            remainingPoints: updatedUser.points,
-            attendancePct: updatedUser.attendancePct
-        });
-
+        const { perkId } = req.body || {};
+        const result = await redeemPerk(prisma, req.user.id, perkId);
+        res.json({ msg: 'Perk redeemed successfully!', ...result });
     } catch (err) {
+        if (err instanceof PerkError) return res.status(err.status).json({ msg: err.message });
         console.error('Redeem perk error:', err);
         res.status(500).json({ error: 'Server error redeeming perk' });
     }

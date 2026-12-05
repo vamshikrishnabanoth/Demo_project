@@ -803,6 +803,49 @@ const ang = (type, difficulty) => ({ type, difficulty, focus: `${type} ${difficu
     assert.strictEqual(r.proven.length, 0, 'not delivered with an off-topic quote');
   });
 
+  await test('D54', 'perks: the server sets the price (5 Dec: cost came from the request, so cost 0 gave +5% attendance for free)', async () => {
+    const { redeemPerk, PERKS } = require('../config/perks');
+    const fakeDb = (points) => {
+      const row = { id: 'u1', points, attendancePct: 70, unlockedPerks: [] };
+      let lock = Promise.resolve();
+      const tx = {
+        user: {
+          updateMany: async ({ where, data }) => {
+            if (where.id !== row.id || row.points < where.points.gte) return { count: 0 };
+            row.points -= data.points.decrement; return { count: 1 };
+          },
+          findUnique: async ({ where }) => (where.id === row.id ? { ...row } : null),
+          update: async ({ data }) => {
+            if (data.unlockedPerks) row.unlockedPerks = data.unlockedPerks;
+            if (data.attendancePct) row.attendancePct += data.attendancePct.increment;
+            return { ...row };
+          }
+        }
+      };
+      // One transaction at a time, like a row lock held from the conditional update to commit.
+      const db = { row, $transaction: (fn) => { const run = lock.then(() => fn(tx)); lock = run.catch(() => {}); return run; } };
+      return db;
+    };
+
+    const d = fakeDb(1300);
+    const r = await redeemPerk(d, 'u1', 'perk_att');
+    assert.strictEqual(r.remainingPoints, 0, 'charged the server price, 1300');
+    assert.strictEqual(r.attendancePct, 75);
+    assert.strictEqual(r.perk.cost, PERKS.perk_att.cost);
+    await assert.rejects(redeemPerk(d, 'u1', 'perk_att'), /Insufficient/, 'no points left: refused');
+    assert.strictEqual(d.row.attendancePct, 75, 'attendance unchanged after refusal');
+
+    await assert.rejects(redeemPerk(fakeDb(5000), 'u1', 'perk_free'), /Unknown perk/, 'unknown id refused');
+    await assert.rejects(redeemPerk(fakeDb(5000), 'u1', '__proto__'), /Unknown perk/, 'prototype key refused');
+    await assert.rejects(redeemPerk(fakeDb(5000), 'u2', 'perk_late'), /User not found/);
+
+    const twice = fakeDb(1000); // enough for one Late Permission (700), not two
+    const both = await Promise.allSettled([redeemPerk(twice, 'u1', 'perk_late'), redeemPerk(twice, 'u1', 'perk_late')]);
+    assert.strictEqual(both.filter(x => x.status === 'fulfilled').length, 1, 'two requests at once cannot both spend the same points');
+    assert.strictEqual(twice.row.points, 300);
+    assert.strictEqual(twice.row.unlockedPerks.length, 1);
+  });
+
   const failed = results.filter(r => !r.ok);
   console.log(`\n${results.length - failed.length}/${results.length} passed`);
   process.exit(failed.length ? 1 : 0);
