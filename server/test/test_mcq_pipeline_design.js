@@ -886,6 +886,31 @@ const ang = (type, difficulty) => ({ type, difficulty, focus: `${type} ${difficu
     assert.ok(/climb edge" → "claim edge"/.test(rep.describeRepairs(r2.repairs)));
   });
 
+  await test('D56', 'router: an empty gpt-oss answer (reasoning used the budget) is retried with less reasoning, not on every key', async () => {
+    const axios = require('axios');
+    const saved = { post: axios.post, env: { ...process.env } };
+    const seen = [];
+    try {
+      for (const n of Object.keys(process.env)) if (/^(GROQ_API_KEY|GEMINI_API_KEY)/.test(n)) delete process.env[n];
+      process.env.GROQ_API_KEY = 'gsk_test_aaaaaaaaaaaaaaaaaaaaaa'; process.env.DISABLE_GEMINI = 'true';
+      axios.post = async (url, body) => {
+        seen.push(body.reasoning_effort);
+        const ok = body.reasoning_effort === 'low';
+        return { headers: {}, data: { id: 't', usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 }, choices: [{ finish_reason: ok ? 'stop' : 'length', message: { content: ok ? '{"ok":true}' : '' } }] } };
+      };
+      const router = require('../engine/adapter/llmRouter');
+      const meta = {};
+      const out = await router.complete({ prompt: 'p', systemPrompt: 's', model: 'openai/gpt-oss-120b', groqModels: ['openai/gpt-oss-120b'], reasoningEffort: 'high', maxTokens: 4000, operation: 'HARD_BATCH_GENERATION', noGeminiFallback: true, meta });
+      assert.strictEqual(out, '{"ok":true}');
+      assert.deepStrictEqual(seen, ['high', 'medium', 'low'], 'one step down at a time, on the same key');
+      assert.strictEqual(meta.reasoningSteppedDown, 'low');
+    } finally {
+      axios.post = saved.post;
+      for (const n of Object.keys(process.env)) if (!(n in saved.env)) delete process.env[n];
+      Object.assign(process.env, saved.env);
+    }
+  });
+
   const failed = results.filter(r => !r.ok);
   console.log(`\n${results.length - failed.length}/${results.length} passed`);
   process.exit(failed.length ? 1 : 0);

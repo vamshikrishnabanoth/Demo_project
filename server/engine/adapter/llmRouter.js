@@ -546,7 +546,7 @@ class LLMRouter {
             }
 
             try {
-              const response = await axios.post(
+              const post = () => axios.post(
                 'https://api.groq.com/openai/v1/chat/completions',
                 requestPayload,
                 {
@@ -558,8 +558,24 @@ class LLMRouter {
                   signal: effectiveSignal || undefined
                 }
               );
-
+              let response = await post();
               this._recordRouteBudget(routeKey, response.headers);
+              // gpt-oss spends its reasoning tokens first: on a long Hard prompt "high" can use the whole max_tokens
+              // budget and return no answer (finish_reason "length"). The same request on another key fails the same
+              // way (5 Dec: 46 empty answers in one M03 run, 25 in S04, 40 in D05 on 29 Nov), so step the effort down
+              // on this key instead (high → medium → low). The answer is still judged by the gate and the proof.
+              const EFFORT_DOWN = { high: 'medium', medium: 'low' };
+              while (requestPayload.reasoning_effort && EFFORT_DOWN[requestPayload.reasoning_effort] && process.env.REASONING_STEP_DOWN !== 'off') {
+                const c0 = response.data.choices[0];
+                if (c0.message.content && String(c0.message.content).trim()) break;
+                if (c0.finish_reason !== 'length') break;
+                const from = requestPayload.reasoning_effort;
+                requestPayload.reasoning_effort = EFFORT_DOWN[from];
+                console.warn(`⚠️ [LLMRouter] ${currentModel} used its whole budget on reasoning (${from}); retrying on Key-${keyIdx + 1} with reasoning ${requestPayload.reasoning_effort}.`);
+                if (meta) meta.reasoningSteppedDown = requestPayload.reasoning_effort;
+                response = await post();
+                this._recordRouteBudget(routeKey, response.headers);
+              }
               const choice = response.data.choices[0];
               const content = choice.message.content;
               if (!content || typeof content !== 'string' || !content.trim()) {

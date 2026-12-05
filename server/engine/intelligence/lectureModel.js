@@ -719,6 +719,23 @@ async function buildLectureModel(opts = {}) {
     }
   });
   await Promise.all(workers);
+  // Parts that failed (provider busy, a dropped connection) are read once more after a short pause: on 5 Dec a
+  // brief network outage failed 6 of 10 windows of a 2-hour lecture, and the quiz was built from 4 teaching points.
+  if (failedWindows.length && failedWindows.length <= windows.length && process.env.LECTURE_WINDOW_RETRY !== 'off') {
+    await new Promise(r => setTimeout(r, Math.max(0, parseInt(process.env.LECTURE_WINDOW_RETRY_MS, 10) || 8000)));
+    const again = failedWindows.splice(0);
+    await Promise.all(again.map(async (i) => {
+      try {
+        const r = await callJson({ systemPrompt: WINDOW_SYSTEM, prompt: windowPrompt(windows[i], ctx), maxTokens: 16000, operation: 'LECTURE_MODEL_WINDOW' });
+        usage.calls++; usage.providers.add(`${r.provider}:${r.model}`);
+        results[i] = r.data;
+      } catch (e) {
+        console.warn(`[LectureModel] Window ${i + 1}/${windows.length} failed again: ${e.message.slice(0, 160)}`);
+        failedWindows.push(i);
+      }
+    }));
+    console.log(`[LectureModel] Re-read ${again.length} failed window(s): ${again.length - failedWindows.length} recovered.`);
+  }
   const stageMs = { windows: Date.now() - t0 };
   const stamp = (name, since) => { stageMs[name] = Date.now() - since; };
   if (failedWindows.length === windows.length) {
