@@ -911,6 +911,31 @@ const ang = (type, difficulty) => ({ type, difficulty, focus: `${type} ${difficu
     }
   });
 
+  await test('D57', 'teaching v3: bare-array answers count, unanswered statements are reported unchecked, flags need a second family, question count is not scored', async () => {
+    const v2 = require('../engine/intelligence/teachingScoreV2');
+    const v3 = require('../engine/intelligence/teachingReportV3');
+    const units = Array.from({ length: 10 }, (_, i) => ({ id: 'U' + i, role: 'CORE', source: 'SPOKEN', depth: 'EXPLAINED', teacherExample: i < 4 ? 'e.g. x' : '', quote: `statement number ${i} said by the teacher in class today` }));
+    const lm = { ok: true, hasTiming: true, durationSec: 600, units, blocks: [{ source: 'SPEECH', start: 0, text: 'Today we will learn lists. What is a node? It is a box. Can anyone tell me the size? ' + 'word '.repeat(1200) + 'end.' }] };
+    // Batch 1 (S1-7) answered as a bare array flagging S2; batch 2 (S8-10) answers only S1 twice -> 2 unchecked.
+    const callJson = async (o) => {
+      if (/classify questions/.test(o.systemPrompt)) return { model: 'gemini-x', data: [{ i: 1, kind: 'RHETORICAL' }, { i: 2, kind: 'ASKS_CLASS' }] };
+      const n = (o.prompt.match(/^S\d+ /gm) || []).length;
+      return { model: 'gemini-x', data: n === 7 ? Array.from({ length: 7 }, (_, i) => ({ s: i + 1, wrong: i === 1, why: 'w' })) : { checks: [{ s: 1, wrong: false }] } };
+    };
+    const acc = await v2.accuracy(lm, { callJson });
+    assert.strictEqual(acc.checked, 8); assert.strictEqual(acc.unchecked, 2); assert.strictEqual(acc.wrong.length, 1);
+    const r = await v3.teachingReportV3(lm, {}, { callJson, confirm: async (f) => f.map(() => false) });
+    assert.strictEqual(r.statementsToCheck.count, 0, 'a flag the second family does not confirm is held back');
+    assert.strictEqual(r.statementsToCheck.heldBack, 1);
+    assert.strictEqual(r.statementsToCheck.unchecked, 2);
+    const q = r.components.find(c => c.id === 'checks');
+    assert.strictEqual(q.value, null); assert.strictEqual(q.count, 1);
+    const ex = r.components.find(c => c.id === 'examples');
+    assert.strictEqual(ex.percent, 50, '4 of 10 core points with examples, full marks at 80%');
+    const scored = r.components.filter(c => c.value != null);
+    assert.strictEqual(r.profileAverage, Math.round(100 * scored.reduce((s, c) => s + c.value, 0) / scored.length));
+  });
+
   const failed = results.filter(r => !r.ok);
   console.log(`\n${results.length - failed.length}/${results.length} passed`);
   process.exit(failed.length ? 1 : 0);

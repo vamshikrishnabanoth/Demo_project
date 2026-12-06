@@ -82,28 +82,39 @@ function measure(lm) {
 async function accuracy(lm, deps = {}) {
   // Every core point can hold a mistake, so all core quotes are checked (up to 42), not only the most important ones.
   const core = taughtUnits(lm).filter(u => (u.role === 'CORE' || !u.role) && String(u.quote || '').split(/\s+/).length >= 6)
-    .slice(0, parseInt(process.env.TEACHING_CHECK_QUOTES, 10) || 42);
+    .slice(0, parseInt(process.env.TEACHING_CHECK_QUOTES, 10) || 60);
   if (!core.length) return null;
   const callJson = deps.callJson || require('./lectureModel')._internal.callJson;
-  const BATCH = 14;
+  // 6 Dec: batches of 7 (14 sometimes came back empty or cut short, silently skipping planted errors); a batch whose
+  // answer does not cover every statement is asked once more, and statements still unanswered are not counted as checked.
+  const BATCH = parseInt(process.env.TEACHING_CHECK_BATCH, 10) || 7;
   const batches = [];
   for (let i = 0; i < core.length; i += BATCH) batches.push(core.slice(i, i + BATCH));
-  const wrong = []; let model = null; let failed = 0;
-  await Promise.all(batches.map(async (b) => {
+  const wrong = []; let model = null; let unchecked = 0;
+  const ask = async (b) => {
     const list = b.map((u, i) => `S${i + 1} [${u.topic || ''} / ${u.subtopic || ''}]: "${String(u.quote).slice(0, 400)}"`).join('\n');
-    try {
-      const res = await callJson({
-        systemPrompt: 'You are a subject expert checking statements a teacher said in class. Return JSON only.',
-        prompt: `${list}\n\nThese are verbatim quotes from a classroom lecture (speech recognition may misspell words: ignore spelling, grammar and filler). For each, decide whether the teacher stated something technically WRONG for this subject (a false fact, rule, value, or reversed relation). Simplifications for beginners are not wrong. Return {"checks":[{"s":1,"wrong":false,"why":"","correct":""}]}`,
-        maxTokens: 3000, operation: 'TEACHING_SCORE'
-      });
-      model = res.model || model;
-      const checks = Array.isArray(res && res.data && res.data.checks) ? res.data.checks : [];
-      checks.filter(c => c && c.wrong === true).forEach(c => { const u = b[Number(c.s) - 1]; if (u) wrong.push({ time: u.time || null, quote: String(u.quote).slice(0, 200), why: String(c.why || '').slice(0, 200), correct: String(c.correct || '').slice(0, 200) }); });
-    } catch (_) { failed++; }
+    const res = await callJson({
+      systemPrompt: 'You are a subject expert checking statements a teacher said in class. Return JSON only.',
+      prompt: `${list}\n\nThese are verbatim quotes from a classroom lecture (speech recognition may misspell words: ignore spelling, grammar and filler). For each, decide whether the teacher stated something technically WRONG for this subject (a false fact, rule, value, or reversed relation). Simplifications for beginners are not wrong. Keep "why" and "correct" under 25 words each and leave them empty when the statement is fine. Return {"checks":[{"s":1,"wrong":false,"why":"","correct":""}]}`,
+      maxTokens: 3000, operation: 'TEACHING_SCORE'
+    });
+    model = res.model || model;
+    // The model sometimes answers with the bare array instead of {"checks":[...]}.
+    const d = res && res.data;
+    return Array.isArray(d) ? d : Array.isArray(d && d.checks) ? d.checks : [];
+  };
+  await Promise.all(batches.map(async (b) => {
+    let checks = [];
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try { checks = await ask(b); } catch (_) { checks = []; }
+      if (new Set(checks.map(c => Number(c && c.s))).size >= b.length) break;
+    }
+    const answered = new Set(checks.map(c => Number(c && c.s)).filter(s => s >= 1 && s <= b.length));
+    unchecked += b.length - answered.size;
+    checks.filter(c => c && c.wrong === true).forEach(c => { const u = b[Number(c.s) - 1]; if (u) wrong.push({ time: u.time || null, quote: String(u.quote).slice(0, 200), why: String(c.why || '').slice(0, 200), correct: String(c.correct || '').slice(0, 200) }); });
   }));
-  if (failed === batches.length) return { unavailable: 'claim check service unavailable' };
-  return { checked: core.length - (failed ? Math.round(core.length * failed / batches.length) : 0), model, wrong };
+  if (unchecked === core.length) return { unavailable: 'claim check service unavailable' };
+  return { checked: core.length - unchecked, unchecked, model, wrong };
 }
 
 /**
