@@ -936,6 +936,32 @@ const ang = (type, difficulty) => ({ type, difficulty, focus: `${type} ${difficu
     assert.strictEqual(r.profileAverage, Math.round(100 * scored.reduce((s, c) => s + c.value, 0) / scored.length));
   });
 
+  await test('D58', 'teaching v4: level 4 everywhere = 100, quotes must be in the teacher words, short teaching capped at 2, structure capped without outline and recap', async () => {
+    const v4 = require('../engine/intelligence/teachingReportV4');
+    const long = (i) => `about point ${i} the teacher explains why it works because each node keeps a pointer to the next node so we can follow the chain from the head ${'and then we trace it step by step on the board '.repeat(3)}`;
+    const units = [0, 1, 2].map(i => ({ id: 'U' + i, importance: 'CORE', source: 'SPOKEN', depth: 'EXPLAINED', statement: 's' + i, blocks: ['B' + i], quote: long(i) }));
+    units.push({ id: 'U3', importance: 'CORE', source: 'SPOKEN', statement: 'short', blocks: ['B3'], quote: 'a short one line point said quickly here' });
+    const blocks = units.map((u, i) => ({ id: 'B' + i, source: 'SPEECH', start: i * 60, text: i < 3 ? long(i) : 'a short one line point said quickly here and no more' }));
+    const lm = { ok: true, hasTiming: true, durationSec: 600, units, blocks };
+    const realQuote = 'each node keeps a pointer to the next node so we can follow';
+    const judge = (lv, quote) => async (prompt) => {
+      if (/STRUCTURE/.test(prompt)) return { family: 'j', data: { structure: { level: 4, quote: realQuote, fix: 'add a recap' } } };
+      const n = (prompt.match(/^P\d+ /gm) || []).length;
+      return { family: 'j' + lv, data: { points: Array.from({ length: n }, (_, i) => ({ p: i + 1, clarity: { level: lv, quote }, examples: { level: lv, quote }, depth: { level: lv, quote } })) } };
+    };
+    const v3deps = { classify: false, callJson: async () => ({ model: 'g', data: { checks: [] } }), confirm: async (f) => f.map(() => false) };
+    const r = await v4.teachingReportV4(lm, {}, { judges: [judge(4, realQuote), judge(4, realQuote)], v3: v3deps });
+    const c = r.components.find(x => x.id === 'clarity');
+    // Points 0-2 at level 4 (100), the short point capped at 2 (35): mean 83.75.
+    assert.strictEqual(c.percent, 84); assert.strictEqual(c.distribution.level4, 3); assert.strictEqual(c.distribution.level2, 1);
+    assert.strictEqual(r.confidence, 'two judges');
+    const st = r.components.find(x => x.id === 'structure');
+    assert.strictEqual(st.percent, 35, 'no outline and no recap: structure at most level 2');
+    const fake = await v4.teachingReportV4(lm, {}, { judges: [judge(4, 'words the teacher never said in this lecture at all')], v3: v3deps });
+    assert.strictEqual(fake.components.find(x => x.id === 'clarity').percent, 35, 'level 4 without a real quote is capped at 2');
+    assert.ok(/one judge only/.test(fake.confidence));
+  });
+
   const failed = results.filter(r => !r.ok);
   console.log(`\n${results.length - failed.length}/${results.length} passed`);
   process.exit(failed.length ? 1 : 0);
