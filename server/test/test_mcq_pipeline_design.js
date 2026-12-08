@@ -936,7 +936,7 @@ const ang = (type, difficulty) => ({ type, difficulty, focus: `${type} ${difficu
     assert.strictEqual(r.profileAverage, Math.round(100 * scored.reduce((s, c) => s + c.value, 0) / scored.length));
   });
 
-  await test('D58', 'teaching v4: level 4 everywhere = 100, quotes must be in the teacher words, short teaching capped at 2, structure capped without outline and recap', async () => {
+  await test('D58', 'teaching v4: level 4 everywhere = 100, quotes must be in the teacher words, short teaching capped at 2, structure needs quoted evidence', async () => {
     const v4 = require('../engine/intelligence/teachingReportV4');
     const long = (i) => `about point ${i} the teacher explains why it works because each node keeps a pointer to the next node so we can follow the chain from the head ${'and then we trace it step by step on the board '.repeat(3)}`;
     const units = [0, 1, 2].map(i => ({ id: 'U' + i, importance: 'CORE', source: 'SPOKEN', depth: 'EXPLAINED', statement: 's' + i, blocks: ['B' + i], quote: long(i) }));
@@ -945,7 +945,7 @@ const ang = (type, difficulty) => ({ type, difficulty, focus: `${type} ${difficu
     const lm = { ok: true, hasTiming: true, durationSec: 600, units, blocks };
     const realQuote = 'each node keeps a pointer to the next node so we can follow';
     const judge = (lv, quote) => async (prompt) => {
-      if (/STRUCTURE/.test(prompt)) return { family: 'j', data: { structure: { level: 4, quote: realQuote, fix: 'add a recap' } } };
+      if (/ORGANISATION/.test(prompt)) return { family: 'j', data: { outline: { present: true, quote: 'invented outline the teacher never said at the start' }, recap: { present: false, quote: '' }, transitions: [], order: { level: 3 }, fix: 'add a recap' } };
       const n = (prompt.match(/^P\d+ /gm) || []).length;
       return { family: 'j' + lv, data: { points: Array.from({ length: n }, (_, i) => ({ p: i + 1, clarity: { level: lv, quote }, examples: { level: lv, quote }, depth: { level: lv, quote } })) } };
     };
@@ -956,10 +956,42 @@ const ang = (type, difficulty) => ({ type, difficulty, focus: `${type} ${difficu
     assert.strictEqual(c.percent, 84); assert.strictEqual(c.distribution.level4, 3); assert.strictEqual(c.distribution.level2, 1);
     assert.strictEqual(r.confidence, 'two judges');
     const st = r.components.find(x => x.id === 'structure');
-    assert.strictEqual(st.percent, 35, 'no outline and no recap: structure at most level 2');
+    // Outline claimed with an invented quote counts as absent; no recap; no topic changes; order level 3 (70): (0+0+70)/3.
+    assert.strictEqual(st.percent, 23); assert.strictEqual(st.checks.outline, 'no');
+    assert.strictEqual(r.teachingScore, 69, 'mean of clarity, examples, depth (84 each) and structure (23)');
     const fake = await v4.teachingReportV4(lm, {}, { judges: [judge(4, 'words the teacher never said in this lecture at all')], v3: v3deps });
     assert.strictEqual(fake.components.find(x => x.id === 'clarity').percent, 35, 'level 4 without a real quote is capped at 2');
     assert.ok(/one judge only/.test(fake.confidence));
+  });
+
+  await test('D59', 'teaching v4 structure: four quoted checks, signposted topic changes, and a 100 teaching score only when everything is level 4', async () => {
+    const v4 = require('../engine/intelligence/teachingReportV4');
+    const body = (i) => `now that we have seen topic ${i - 1} we need topic ${i} because the teacher explains why it works step by step ${'and then we trace it on the board with an example '.repeat(3)}`;
+    const units = [0, 1, 2, 3].map(i => ({ id: 'U' + i, importance: 'CORE', source: 'SPOKEN', topic: 'T' + i, statement: 's' + i, blocks: ['B' + (i + 1)] }));
+    const blocks = [{ id: 'B0', source: 'SPEECH', start: 0, text: 'today you will learn how linked lists store data and why insertion is cheap compared with arrays' },
+      ...units.map((u, i) => ({ id: 'B' + (i + 1), source: 'SPEECH', start: (i + 1) * 60, text: body(i) })),
+      { id: 'B5', source: 'SPEECH', start: 400, text: 'to recap we saw nodes pointers traversal and insertion and why each one matters' }];
+    const lm = { ok: true, hasTiming: true, durationSec: 600, units, blocks };
+    const sl = v4.structureSlices(lm, v4.corePoints(lm));
+    assert.strictEqual(sl.boundaries.length, 3, 'three topic changes between four topics');
+    const full = { outline: { present: true, quote: 'today you will learn how linked lists store data' }, recap: { present: true, quote: 'to recap we saw nodes pointers traversal and insertion' },
+      transitions: [1, 2, 3].map(b => ({ b, signposted: true, quote: `now that we have seen topic ${b - 1} we need topic ${b}` })), order: { level: 4 } };
+    const c = v4.structureChecks(full, sl);
+    assert.strictEqual(v4.structureScore(c), 100);
+    const half = v4.structureChecks({ ...full, recap: { present: false }, transitions: full.transitions.map((t, i) => i ? { ...t, quote: 'a quote that is not there at all in this window' } : t) }, sl);
+    // outline 1, recap 0, transitions 1/3, order 1 -> 58.3
+    assert.strictEqual(Math.round(v4.structureScore(half)), 58);
+    const q = (i) => `now that we have seen topic ${i - 1} we need topic ${i} because`;
+    const judge = async (prompt) => {
+      if (/ORGANISATION/.test(prompt)) return { family: 'j', data: full };
+      const ps = [...prompt.matchAll(/^P(\d+) \[T(\d+)/gm)];
+      return { family: 'j', data: { points: ps.map(m => ({ p: Number(m[1]), clarity: { level: 4, quote: q(Number(m[2])) }, examples: { level: 4, quote: q(Number(m[2])) }, depth: { level: 4, quote: q(Number(m[2])) } })) } };
+    };
+    const v3deps = { classify: false, callJson: async () => ({ model: 'g', data: { checks: [] } }), confirm: async (f) => f.map(() => false) };
+    const r = await v4.teachingReportV4(lm, {}, { judges: [judge, judge], v3: v3deps });
+    assert.strictEqual(r.teachingScore, 100, JSON.stringify(r.components.map(x => [x.id, x.percent])));
+    assert.deepStrictEqual(r.teachingScoreParts.sort(), ['clarity', 'depth', 'examples', 'structure']);
+    assert.ok(!r.teachingScoreParts.includes('pace'), 'pace is a measurement beside the score, not part of it');
   });
 
   const failed = results.filter(r => !r.ok);

@@ -113,12 +113,70 @@ function pointPrompt(batch, type) {
   return `${list}\n\nYou are a trained classroom observer. For each point above, rate how the TEACHER taught it, using only the teacher's words shown (speech recognition may misspell words: ignore spelling and filler). ${TYPE_NOTE[type]}\n\n${rubricText(POINT_DIMS)}\n\nBe strict: 4 is for excellent teaching only; typical competent teaching is 2-3. Restating the point in one or two sentences is at most level 2 for clarity and depth, however correct it is: level 3 needs an explanation in the teacher's own words (why it is so, or how it works), not just a definition. For each dimension give the level, a short verbatim quote (8-25 words copied exactly from the teacher's words) that best supports the level, and for levels below 4 one concrete improvement for this point (under 25 words).\nReturn {"points":[{"p":1,"clarity":{"level":3,"quote":"","fix":""},"examples":{"level":2,"quote":"","fix":""},"depth":{"level":3,"quote":"","fix":""}}]}`;
 }
 
-function structurePrompt(lm, points, found = {}) {
-  const speech = (lm.blocks || []).filter(b => b.source === 'SPEECH').map(b => b.text).join(' ').split(/\s+/);
-  const open = speech.slice(0, 450).join(' '), close = speech.slice(-450).join(' ');
-  const order = points.map((p, i) => `${i + 1}. ${fmtTime(p.start) || '?'} ${p.topic} / ${p.subtopic}`).join('\n');
-  const facts = `Measured: outline sentence near the start: ${found.outline ? `"${found.outline}"` : 'none found'}; recap sentence near the end: ${found.recap ? `"${found.recap}"` : 'none found'}.`;
-  return `${facts}\n\nOpening of the lecture: """${open}"""\n\nClosing of the lecture: """${close}"""\n\nOrder in which the core points were taught:\n${order}\n\nYou are a trained classroom observer. Rate the STRUCTURE of this lecture. Without an outline AND a recap the level is at most 2; level 4 also needs clear transitions and a logical order of the core points:\n${rubricText(['structure'])}\n\nBe strict: 4 is for excellent organisation only. Give the level, a verbatim quote (8-25 words copied exactly from the opening or closing) as evidence, and for levels below 4 one concrete improvement (under 25 words).\nReturn {"structure":{"level":2,"quote":"","fix":""}}`;
+/** 8 Dec: structure is split into four observable checks instead of one overall level (the single level sat at 0-35 and
+ *  did not move when the outline and recap were removed). Each check is judged on its own slice of the lecture:
+ *  the opening, the closing, the moments where the teacher moves from one core topic to the next, and the order. */
+const OPEN_WORDS = 600, BOUNDARY_WORDS = 70, MAX_BOUNDARIES = 6;
+function structureSlices(lm, points) {
+  const speech = (lm.blocks || []).filter(b => b.source === 'SPEECH');
+  const all = speech.map(b => b.text).join(' ').split(/\s+/).filter(Boolean);
+  const open = all.slice(0, OPEN_WORDS).join(' ');
+  const close = all.slice(-OPEN_WORDS).join(' ');
+  // Topic boundaries: consecutive core points (in teaching order) whose topic changes. Window = the words just before
+  // and just after the first speech block of the next point.
+  const idx = new Map(speech.map((b, i) => [b.id, i]));
+  const unitBlocks = new Map((lm.units || []).map(u => [u.id, u.blocks || []]));
+  const firstBlock = (p) => Math.min(...(unitBlocks.get(p.id) || []).map(id => idx.has(id) ? idx.get(id) : Infinity));
+  const ordered = points.map(p => ({ p, i: firstBlock(p) })).filter(x => Number.isFinite(x.i)).sort((a, b) => a.i - b.i);
+  const cands = [];
+  for (let k = 1; k < ordered.length; k++) {
+    const a = ordered[k - 1], b = ordered[k];
+    if (norm(a.p.topic) === norm(b.p.topic) || b.i === 0) continue;
+    const before = speech.slice(Math.max(0, b.i - 2), b.i).map(x => x.text).join(' ').split(/\s+/).filter(Boolean).slice(-BOUNDARY_WORDS).join(' ');
+    const after = String(speech[b.i].text).split(/\s+/).filter(Boolean).slice(0, BOUNDARY_WORDS).join(' ');
+    if (before && after) cands.push({ from: a.p.topic, to: b.p.topic, text: `${before} ${after}` });
+  }
+  const step = Math.max(1, cands.length / MAX_BOUNDARIES);
+  const boundaries = cands.length <= MAX_BOUNDARIES ? cands : Array.from({ length: MAX_BOUNDARIES }, (_, i) => cands[Math.floor(i * step)]);
+  const order = points.map((p, i) => `${i + 1}. ${p.topic} / ${p.subtopic}`);
+  return { open, close, boundaries, order };
+}
+
+function structurePrompt(slices) {
+  const b = slices.boundaries.map((x, i) => `B${i + 1} (from "${x.from}" to "${x.to}"): """${x.text}"""`).join('\n\n');
+  return `Opening of the lecture: """${slices.open}"""\n\nClosing of the lecture: """${slices.close}"""\n\n${b ? `Moments where the teacher moves to a new topic:\n${b}\n\n` : ''}Order in which the core points were taught:\n${slices.order.join('\n')}\n\nYou are a trained classroom observer judging the ORGANISATION of this lecture (speech recognition may misspell words: ignore spelling and filler). Answer each check separately and strictly:
+- "outline": does the OPENING tell students what this lecture will cover or what they will be able to do (more than just naming the topic)? Quote it (8-25 words copied exactly from the opening).
+- "recap": does the CLOSING summarise the main points taught (more than "that's all for today")? Quote it (8-25 words copied exactly from the closing).
+- "transitions": for each B, does the teacher signal the move, by linking back to what was just covered or announcing what comes next and why? Quote the signal (copied exactly from that B).
+- "order": rate the order of the core points 1-4: 1 = jumps around, ideas used before they are taught; 2 = some jumps; 3 = mostly logical; 4 = builds step by step, every prerequisite before it is used. Name the worst jump if any.
+- "fix": the single most useful change to the organisation (under 25 words).
+Return {"outline":{"present":false,"quote":""},"recap":{"present":false,"quote":""},"transitions":[{"b":1,"signposted":false,"quote":""}],"order":{"level":3,"problem":""},"fix":""}`;
+}
+
+/** One judge's answer -> checks with evidence enforced (a "present" without a quote found in its slice counts as absent). */
+function structureChecks(data, slices) {
+  if (!data || typeof data !== 'object') return null;
+  const yes = (x, text) => !!(x && x.present && x.quote && quoteInExcerpt(x.quote, text));
+  const outline = yes(data.outline, slices.open);
+  const recap = yes(data.recap, slices.close);
+  const tr = Array.isArray(data.transitions) ? data.transitions : [];
+  const signposted = slices.boundaries.map((bd, i) => { const t = tr.find(x => Number(x && x.b) === i + 1); return !!(t && t.signposted && t.quote && quoteInExcerpt(t.quote, bd.text)); });
+  const orderLevel = clampLevel(data.order && data.order.level);
+  if (orderLevel == null && !data.outline && !data.recap) return null;
+  return {
+    outline, recap, outlineQuote: outline ? data.outline.quote : '', recapQuote: recap ? data.recap.quote : '',
+    transitions: slices.boundaries.length ? signposted.filter(Boolean).length / slices.boundaries.length : null,
+    transitionQuote: (tr.find((t, i) => signposted[Number(t && t.b) - 1]) || {}).quote || '',
+    order: orderLevel, orderProblem: String((data.order && data.order.problem) || '').slice(0, 200), fix: String(data.fix || '').slice(0, 200)
+  };
+}
+
+/** Structure score = mean of the available checks: outline (0/1), recap (0/1), share of signposted transitions, order level value. */
+function structureScore(c) {
+  const parts = [c.outline ? 1 : 0, c.recap ? 1 : 0];
+  if (c.transitions != null) parts.push(c.transitions);
+  if (c.order != null) parts.push(LEVEL_VALUE[c.order] / 100);
+  return 100 * parts.reduce((s, x) => s + x, 0) / parts.length;
 }
 
 function parseJson(raw) {
@@ -206,25 +264,36 @@ function dimensionFromPoints(dim, points, perJudge) {
   };
 }
 
-async function structureDim(lm, points, judges, measured) {
-  const found = {};
-  for (const e of (measured && measured.evidence) || []) { if (e.note === 'Outline') found.outline = e.quote; if (e.note === 'Recap') found.recap = e.quote; }
-  const speech = (lm.blocks || []).filter(b => b.source === 'SPEECH').map(b => b.text).join(' ');
-  const rs = (await Promise.all(judges.map(async (j) => { try { const r = await j(structurePrompt(lm, points, found), SYS, 1500); return r.data && r.data.structure; } catch (_) { return null; } })))
-    .map(r => evidenced(r, speech)).filter(Boolean)
-    .map(r => (!found.outline || !found.recap) && r.level > 2 ? { ...r, level: 2, capped: true } : r);
+async function structureDim(lm, points, judges) {
+  const slices = structureSlices(lm, points);
+  const prompt = structurePrompt(slices);
+  const rs = (await Promise.all(judges.map(async (j) => {
+    for (let attempt = 0; attempt < 2; attempt++) { try { const r = await j(prompt, SYS, 2000); const c = structureChecks(r.data, slices); if (c) return c; } catch (_) { /* retry once */ } }
+    return null;
+  }))).filter(Boolean);
   if (!rs.length) return null;
-  const mean = rs.reduce((s, r) => s + r.level, 0) / rs.length;
-  const lo = Math.floor(mean), hi = Math.ceil(mean);
-  const score = LEVEL_VALUE[lo] + (LEVEL_VALUE[hi] - LEVEL_VALUE[lo]) * (mean - lo);
-  const q = rs.find(r => r.quote);
-  const fix = rs.map(r => r.fix).find(Boolean);
+  const scores = rs.map(structureScore);
+  const score = scores.reduce((s, x) => s + x, 0) / scores.length;
+  const share = (k) => rs.filter(r => r[k]).length;
+  const tr = rs.map(r => r.transitions).filter(x => x != null);
+  const ord = rs.map(r => r.order).filter(x => x != null);
+  const outlineQ = (rs.find(r => r.outlineQuote) || {}).outlineQuote, recapQ = (rs.find(r => r.recapQuote) || {}).recapQuote;
+  const trQ = (rs.find(r => r.transitionQuote) || {}).transitionQuote;
+  const say = (n) => n === rs.length ? 'yes' : n === 0 ? 'no' : 'judges split';
+  const missing = [!share('outline') && 'Start by telling students what they will learn today and why.', !share('recap') && 'End with a one-minute recap of the main points.',
+    tr.length && tr.reduce((s, x) => s + x, 0) / tr.length < 0.5 && 'When moving to a new topic, link it to the last one ("now that we have X, we need Y because...").'].filter(Boolean);
   return {
     id: 'structure', label: LABEL.structure, value: score / 100, percent: pct(score),
-    range: rs.length > 1 ? [LEVEL_VALUE[Math.min(...rs.map(r => r.level))], LEVEL_VALUE[Math.max(...rs.map(r => r.level))]] : null,
+    range: scores.length > 1 ? [pct(Math.min(...scores)), pct(Math.max(...scores))] : null,
     levels: RUBRIC.structure,
-    reason: `Rated level ${rs.map(r => r.level).join(' and ')} by ${rs.length} judge${rs.length > 1 ? 's' : ''}: ${RUBRIC.structure[Math.round(mean)]}`,
-    best: q ? [{ time: null, quote: q.quote, level: Math.round(mean) }] : [], weakest: [], improve: mean < 4 ? fix || null : null
+    checks: {
+      outline: say(share('outline')), recap: say(share('recap')),
+      transitionsSignposted: tr.length ? `${pct(100 * tr.reduce((s, x) => s + x, 0) / tr.length)}% of ${slices.boundaries.length} topic changes` : 'no topic changes found',
+      orderLevel: ord.length ? Math.round(ord.reduce((s, x) => s + x, 0) / ord.length) : null
+    },
+    reason: `Outline at the start: ${say(share('outline'))}. Recap at the end: ${say(share('recap'))}. ${tr.length ? `Topic changes signposted: ${pct(100 * tr.reduce((s, x) => s + x, 0) / tr.length)}% of ${slices.boundaries.length}. ` : ''}${ord.length ? `Order of points: level ${Math.round(ord.reduce((s, x) => s + x, 0) / ord.length)} of 4.` : ''}`,
+    best: [outlineQ && { time: null, topic: 'Outline', quote: outlineQ }, recapQ && { time: null, topic: 'Recap', quote: recapQ }, trQ && { time: null, topic: 'Transition', quote: trQ }].filter(Boolean).slice(0, 2),
+    weakest: [], improve: score < 100 ? (missing[0] || rs.map(r => r.orderProblem || r.fix).find(Boolean) || null) : null
   };
 }
 
@@ -239,10 +308,13 @@ async function teachingReportV4(lm, opts = {}, deps = {}) {
   const perJudge = (await Promise.all(judges.map(j => judgePoints(j, points, type)))).filter(j => j.ratings.size);
   if (!perJudge.length) return { available: false, version: 'teaching-v4', reason: 'The teaching judges are busy right now; try again later.' };
   const quality = POINT_DIMS.map(d => dimensionFromPoints(d, points, perJudge)).filter(Boolean);
-  const struct = await structureDim(lm, points, judges, base.components.find(c => c.id === 'structure'));
+  const struct = await structureDim(lm, points, judges);
   const keepV3 = base.components.filter(c => ['coverage', 'material', 'pace', 'checks'].includes(c.id));
   const components = [...quality, struct, ...keepV3].filter(Boolean);
-  const scored = components.filter(c => c.value != null);
+  // 8 Dec: the headline score is the plain mean of the four judged teaching dimensions only. Pace, coverage, material
+  // and questions-to-class are shown beside it as measurements: they depend on the timetable, the slides and the
+  // recording (unrelated slides gave material 0 to a good lecture), so averaging them in kept a superb lecture near 60.
+  const teaching = components.filter(c => [...POINT_DIMS, 'structure'].includes(c.id) && c.value != null);
   return {
     available: true, version: 'teaching-v4', lectureType: type,
     judges: perJudge.map(j => j.family), pointsRated: points.length,
@@ -250,10 +322,13 @@ async function teachingReportV4(lm, opts = {}, deps = {}) {
     confidence: perJudge.length >= 2 ? 'two judges' : perJudge.length === 1 ? 'one judge only: scores can move by about 10 points between runs' : 'no judge answered',
     components,
     statementsToCheck: base.statementsToCheck,
-    profileAverage: scored.length ? pct(100 * scored.reduce((s, c) => s + c.value, 0) / scored.length) : null,
-    method: 'Clarity, examples and depth: each core point is rated 1-4 against a written rubric by two AI judges from different companies, on the teacher\'s own words; a level of 3 or 4 needs a verbatim quote. Level values 0/35/70/100 are averaged. Structure is rated the same way for the whole lecture. Pace, coverage and material come from measurements. Statements to double-check are confirmed by both judges\' families.',
-    totalLabel: 'Average of the rated parts; a guide for the teacher, not a measure of teaching effectiveness.'
+    teachingScore: teaching.length === 4 ? pct(100 * teaching.reduce((s, c) => s + c.value, 0) / 4) : null,
+    teachingScoreParts: teaching.map(c => c.id),
+    profileAverage: teaching.length ? pct(100 * teaching.reduce((s, c) => s + c.value, 0) / teaching.length) : null,
+    measurements: keepV3.map(c => c.id),
+    method: 'Clarity, examples and depth: each core point is rated 1-4 against a written rubric by two AI judges from different companies, on the teacher\'s own words; a level of 3 or 4 needs a verbatim quote. Level values 0/35/70/100 are averaged. Structure is four checks, each needing a quote: an outline at the start, a recap at the end, signposted topic changes, and a logical order. The teaching score is the mean of these four dimensions. Pace, coverage and material are measurements shown beside it, not part of it. Statements to double-check are confirmed by both judges\' families.',
+    totalLabel: 'Teaching score: mean of clarity, examples, depth and structure. 100 needs level 4 on every core point and every structure check. A guide for the teacher, not a measure of teaching effectiveness.'
   };
 }
 
-module.exports = { teachingReportV4, corePoints, lectureType, quoteInExcerpt, evidenced, dimensionFromPoints, RUBRIC, LEVEL_VALUE };
+module.exports = { teachingReportV4, corePoints, lectureType, quoteInExcerpt, evidenced, dimensionFromPoints, structureSlices, structureChecks, structureScore, RUBRIC, LEVEL_VALUE };
