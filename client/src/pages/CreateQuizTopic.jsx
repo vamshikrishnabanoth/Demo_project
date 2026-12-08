@@ -225,15 +225,15 @@ export default function CreateQuizTopic() {
     const [styleOverride, setStyleOverride] = useState(null);
     const deficitChoiceRef = useRef(null);
     useEffect(() => { setExcludedTopics([]); setStyleOverride(null); deficitChoiceRef.current = null; }, [lectureModelData?.id]);
-    // The teaching score finishes a few seconds after the overview: poll until it is ready (max ~2 min).
+    // The teaching report is judged after the overview (v4: two judges over ~20 core points): poll until ready (max ~6 min).
     useEffect(() => {
         if (!lectureModelData?.id || !lectureModelData?.teaching?.pending) return undefined;
         let cancelled = false;
         let tries = 0;
         const tick = async () => {
             if (cancelled) return;
-            if (tries++ > 40) {
-                // Gave up after ~2 minutes: say so instead of showing "Preparing…" for ever (live site, 29 Nov).
+            if (tries++ > 120) {
+                // Gave up after ~6 minutes: say so instead of showing "Preparing…" for ever (live site, 29 Nov).
                 setLectureModelData(prev => (prev && prev.id === lectureModelData.id
                     ? { ...prev, teaching: { available: false, pending: false, reason: 'The teaching report is not ready. Questions can still be generated; open this lecture again later to see the report.' } }
                     : prev));

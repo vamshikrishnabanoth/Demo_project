@@ -145,8 +145,8 @@ function structureSlices(lm, points) {
 function structurePrompt(slices) {
   const b = slices.boundaries.map((x, i) => `B${i + 1} (from "${x.from}" to "${x.to}"): """${x.text}"""`).join('\n\n');
   return `Opening of the lecture: """${slices.open}"""\n\nClosing of the lecture: """${slices.close}"""\n\n${b ? `Moments where the teacher moves to a new topic:\n${b}\n\n` : ''}Order in which the core points were taught:\n${slices.order.join('\n')}\n\nYou are a trained classroom observer judging the ORGANISATION of this lecture (speech recognition may misspell words: ignore spelling and filler). Answer each check separately and strictly:
-- "outline": does the OPENING tell students what this lecture will cover or what they will be able to do (more than just naming the topic)? Quote it (8-25 words copied exactly from the opening).
-- "recap": does the CLOSING summarise the main points taught (more than "that's all for today")? Quote it (8-25 words copied exactly from the closing).
+- "outline": does the OPENING look FORWARD over this lecture: what it will cover or what students will be able to do (more than just naming the topic)? Quote it (8-25 words copied exactly from the opening).
+- "recap": does the CLOSING look BACK and restate two or more points already taught in this lecture? A sentence about what comes next, a demo step, or "that's all for today" is NOT a recap; if the recording ends mid-explanation there is no recap. Quote it (8-25 words copied exactly from the closing).
 - "transitions": for each B, does the teacher signal the move, by linking back to what was just covered or announcing what comes next and why? Quote the signal (copied exactly from that B).
 - "order": rate the order of the core points 1-4: 1 = jumps around, ideas used before they are taught; 2 = some jumps; 3 = mostly logical; 4 = builds step by step, every prerequisite before it is used. Name the worst jump if any.
 - "fix": the single most useful change to the organisation (under 25 words).
@@ -158,7 +158,11 @@ function structureChecks(data, slices) {
   if (!data || typeof data !== 'object') return null;
   const yes = (x, text) => !!(x && x.present && x.quote && quoteInExcerpt(x.quote, text));
   const outline = yes(data.outline, slices.open);
-  const recap = yes(data.recap, slices.close);
+  // A judge sometimes accepts a forward-looking line ("next we are going to...") as a recap: such a quote counts only
+  // when it also looks back (8 Dec, C05: a recording that ends mid-demo was credited with a recap).
+  const FORWARD = /\b(next|going to|gonna|will|let'?s (start|begin|move|see))\b/i;
+  const BACK = /\b(we (saw|learn[te]d?|covered|discussed|studied|understood|did)|recap|summar|so far|to conclude|in conclusion|today we|what we|we have (seen|learn[te]d?|covered|discussed))/i;
+  const recap = yes(data.recap, slices.close) && !(FORWARD.test(data.recap.quote) && !BACK.test(data.recap.quote));
   const tr = Array.isArray(data.transitions) ? data.transitions : [];
   const signposted = slices.boundaries.map((bd, i) => { const t = tr.find(x => Number(x && x.b) === i + 1); return !!(t && t.signposted && t.quote && quoteInExcerpt(t.quote, bd.text)); });
   const orderLevel = clampLevel(data.order && data.order.level);
@@ -208,7 +212,7 @@ async function judgePoints(judge, points, type) {
   await Promise.all(batches.map(async (b) => {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const r = await judge(pointPrompt(b, type), SYS, 3500);
+        const r = await judge(pointPrompt(b, type), SYS, 5000);
         family = r.family || family;
         const arr = Array.isArray(r.data) ? r.data : (r.data && Array.isArray(r.data.points) ? r.data.points : []);
         arr.forEach(x => { const p = b[Number(x && x.p) - 1]; if (p) out.set(p.id, x); });
@@ -331,4 +335,40 @@ async function teachingReportV4(lm, opts = {}, deps = {}) {
   };
 }
 
-module.exports = { teachingReportV4, corePoints, lectureType, quoteInExcerpt, evidenced, dimensionFromPoints, structureSlices, structureChecks, structureScore, RUBRIC, LEVEL_VALUE };
+/** Rating 1-4 shown as dots: the level whose value is nearest the percent (0/35/70/100). */
+const ratingOf = (p) => (p == null ? null : p < 17.5 ? 1 : p < 52.5 ? 2 : p < 85 ? 3 : 4);
+
+/** The shape the teacher screen draws (same keys as v2's toClientShape, so the screen needs no special case). */
+function toClientShape(r) {
+  if (!r || !r.available) return { available: false, version: 'teaching-v4', reason: (r && r.reason) || 'No teaching report for this input.' };
+  const judged = r.components.filter(c => [...POINT_DIMS, 'structure'].includes(c.id));
+  const measured = r.components.filter(c => !judged.includes(c));
+  const rows = judged.map(c => ({
+    key: c.id, label: c.label, kind: 'judged', rating: ratingOf(c.percent), percent: c.percent, range: c.range || null,
+    finding: c.reason,
+    checks: c.checks || null,
+    evidence: (c.best || []).map(b => ({ where: b.time || null, quote: b.quote, note: b.topic || null })),
+    weakest: (c.weakest || []).map(w => ({ where: w.time || null, topic: w.topic, fix: w.fix })),
+    improvement: c.improve || null,
+    levels: c.levels || null
+  }));
+  const measures = measured.map(c => ({
+    key: c.id, label: c.label, kind: 'measured', rating: null, percent: c.value == null ? null : Math.round(100 * c.value),
+    finding: c.reason || '', evidence: (c.evidence || []).map(e => ({ where: e.time || null, quote: e.quote, note: e.note || null })), improvement: null
+  }));
+  const byScore = [...rows].sort((a, b) => b.percent - a.percent);
+  const st = r.statementsToCheck || {};
+  return {
+    available: true, version: 'teaching-v4', overall: r.teachingScore != null ? r.teachingScore : r.profileAverage,
+    lectureType: r.lectureType, pointsRated: r.pointsRated,
+    confidence: (r.judges || []).length >= 2 ? 'HIGH' : 'MEDIUM',
+    confidenceReason: (r.judges || []).length >= 2 ? `two AI judges from different companies agreed within the ranges shown; ${r.pointsRated} core points rated` : r.confidence,
+    dimensions: [...rows, ...measures],
+    strengths: byScore.filter(d => d.percent >= 70 && d.evidence.length).slice(0, 2).map(d => `${d.label}: "${d.evidence[0].quote}"${d.evidence[0].where ? ` (${d.evidence[0].where})` : ''}`),
+    improvements: byScore.slice().reverse().filter(d => d.percent < 100 && d.improvement).slice(0, 2).map(d => d.improvement),
+    statementsToCheck: { checked: st.checked || 0, unchecked: st.unchecked || 0, flags: (st.flags || []).slice(0, 5), note: st.note || st.unavailable || null },
+    method: r.method, caveat: r.totalLabel
+  };
+}
+
+module.exports = { _internal: { defaultJudges, structurePrompt, SYS }, toClientShape, teachingReportV4, corePoints, lectureType, quoteInExcerpt, evidenced, dimensionFromPoints, structureSlices, structureChecks, structureScore, RUBRIC, LEVEL_VALUE };

@@ -98,30 +98,61 @@ export default function TeachingScoreModal({ isOpen, onClose, teaching = null, m
                                 </div>
                             </div>
 
-                            {/* Rubric rows */}
-                            <div className="rounded-2xl border border-slate-200 divide-y divide-slate-100">
-                                {(t.dimensions || []).map((d) => (
-                                    <div key={d.key}>
-                                        <button type="button" onClick={() => setOpen(open === d.key ? null : d.key)} className="w-full flex items-center justify-between gap-3 px-3 py-2.5 text-left cursor-pointer hover:bg-slate-50">
-                                            <span className="text-xs font-bold text-slate-800">{d.label}</span>
-                                            <span className="flex items-center gap-2 shrink-0">
-                                                {SHOW_TEACHING_RATINGS ? <><Dots rating={d.rating} />
-                                                <span className="text-[11px] font-bold text-slate-500 w-20 text-right">{d.rating ? WORD[d.rating] : 'Not judged'}</span></> : <span className="text-[11px] font-bold text-slate-500">{d.rating ? 'Details' : 'Not enough evidence'}</span>}
-                                                {open === d.key ? <ChevronUp size={14} className="text-slate-400" /> : <ChevronDown size={14} className="text-slate-400" />}
-                                            </span>
-                                        </button>
-                                        {open === d.key && (
-                                            <div className="px-3 pb-3 space-y-1.5">
-                                                <p className="text-xs text-slate-700 line-clamp-2">{d.finding}</p>
-                                                {(d.evidence || []).slice(0, 1).map((e, i) => (
-                                                    <p key={i} className="text-[11px] text-slate-500 flex gap-1.5"><Quote size={11} className="shrink-0 mt-0.5" /><span>{e.where && <span className="font-mono font-bold text-slate-600 mr-1">{e.where}</span>}“{e.quote}”</span></p>
-                                                ))}
-                                                {d.improvement && <p className="text-[11px] text-amber-900 bg-amber-50 rounded-lg px-2 py-1 flex gap-1.5"><ArrowRight size={11} className="shrink-0 mt-0.5" />{d.improvement}</p>}
-                                            </div>
-                                        )}
+                            {/* Rubric rows: the four judged parts make the score; measurements sit below, outside it */}
+                            {[['judged', null], ['measured', 'Measured alongside (not part of the score)']].map(([kind, title]) => {
+                                const rows = (t.dimensions || []).filter(d => (d.kind || 'judged') === kind);
+                                if (!rows.length) return null;
+                                return (
+                                    <div key={kind} className="space-y-1.5">
+                                        {title && <p className="text-[11px] font-black uppercase tracking-wider text-slate-500">{title}</p>}
+                                        <div className="rounded-2xl border border-slate-200 divide-y divide-slate-100">
+                                            {rows.map((d) => (
+                                                <div key={d.key}>
+                                                    <button type="button" onClick={() => setOpen(open === d.key ? null : d.key)} className="w-full flex items-center justify-between gap-3 px-3 py-2.5 text-left cursor-pointer hover:bg-slate-50" aria-expanded={open === d.key}>
+                                                        <span className="text-xs font-bold text-slate-800">{d.label}</span>
+                                                        <span className="flex items-center gap-2 shrink-0">
+                                                            {kind === 'measured'
+                                                                ? <span className="text-[11px] font-bold text-slate-500">{d.percent == null ? 'Info' : `${d.percent}%`}</span>
+                                                                : SHOW_TEACHING_RATINGS ? <><Dots rating={d.rating} />
+                                                                    <span className="text-[11px] font-bold text-slate-500 w-24 text-right">{d.percent != null ? `${d.percent} · ` : ''}{d.rating ? WORD[d.rating] : 'Not judged'}</span></>
+                                                                    : <span className="text-[11px] font-bold text-slate-500">{d.rating ? 'Details' : 'Not enough evidence'}</span>}
+                                                            {open === d.key ? <ChevronUp size={14} className="text-slate-400" /> : <ChevronDown size={14} className="text-slate-400" />}
+                                                        </span>
+                                                    </button>
+                                                    {open === d.key && (
+                                                        <div className="px-3 pb-3 space-y-1.5">
+                                                            <p className="text-xs text-slate-700">{d.finding}</p>
+                                                            {SHOW_TEACHING_RATINGS && d.range && d.range[0] !== d.range[1] && <p className="text-[11px] text-slate-500">The two judges gave {d.range[0]} and {d.range[1]}.</p>}
+                                                            {(d.evidence || []).slice(0, 2).map((e, i) => (
+                                                                <p key={i} className="text-[11px] text-slate-500 flex gap-1.5"><Quote size={11} className="shrink-0 mt-0.5" /><span>{e.where && <span className="font-mono font-bold text-slate-600 mr-1">{e.where}</span>}{e.note && <span className="font-bold text-slate-600 mr-1">{e.note}:</span>}“{e.quote}”</span></p>
+                                                            ))}
+                                                            {(d.weakest || []).slice(0, 1).filter(w => w.fix).map((w, i) => (
+                                                                <p key={i} className="text-[11px] text-slate-600">Weakest point: {w.where && <span className="font-mono font-bold mr-1">{w.where}</span>}{w.topic}</p>
+                                                            ))}
+                                                            {d.improvement && <p className="text-[11px] text-amber-900 bg-amber-50 rounded-lg px-2 py-1 flex gap-1.5"><ArrowRight size={11} className="shrink-0 mt-0.5" />{d.improvement}</p>}
+                                                            {d.levels && <p className="text-[11px] text-slate-500">Full marks: {d.levels[4]}</p>}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            ))}
+                                        </div>
                                     </div>
-                                ))}
-                            </div>
+                                );
+                            })}
+
+                            {/* Statements a second model family also judged wrong: for the teacher to double-check, not scored */}
+                            {t.statementsToCheck && (t.statementsToCheck.flags || []).length > 0 && (
+                                <div className="rounded-2xl border border-rose-100 bg-rose-50/50 p-3 space-y-2">
+                                    <p className="text-[11px] font-black uppercase tracking-wider text-rose-800">Statements to double-check</p>
+                                    {t.statementsToCheck.flags.map((f, i) => (
+                                        <div key={i} className="text-[11px] text-slate-700 space-y-0.5">
+                                            <p className="flex gap-1.5"><Quote size={11} className="shrink-0 mt-0.5" /><span>{f.time && <span className="font-mono font-bold mr-1">{f.time}</span>}“{f.quote}”</span></p>
+                                            {f.why && <p className="text-slate-500 pl-4">{f.why}{f.correct ? ` Usually: ${f.correct}` : ''}</p>}
+                                        </div>
+                                    ))}
+                                    <p className="text-[10px] text-slate-500">Two AI models from different companies both judged these wrong. They can still be mistaken: check against your source.{t.statementsToCheck.unchecked ? ` ${t.statementsToCheck.unchecked} statements could not be checked this time.` : ''}</p>
+                                </div>
+                            )}
 
                             <button type="button" onClick={() => setShowHow(v => !v)} className="text-[11px] font-bold text-slate-500 underline cursor-pointer">{SHOW_TEACHING_RATINGS ? 'How this score works' : 'How this feedback is made'}</button>
                             {showHow && <p className="text-[11px] text-slate-500 leading-relaxed">{t.method} {t.confidenceReason ? `Confidence: ${t.confidenceReason}.` : ''} {t.caveat}</p>}

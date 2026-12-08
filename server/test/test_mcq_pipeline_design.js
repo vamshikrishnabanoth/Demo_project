@@ -978,6 +978,9 @@ const ang = (type, difficulty) => ({ type, difficulty, focus: `${type} ${difficu
       transitions: [1, 2, 3].map(b => ({ b, signposted: true, quote: `now that we have seen topic ${b - 1} we need topic ${b}` })), order: { level: 4 } };
     const c = v4.structureChecks(full, sl);
     assert.strictEqual(v4.structureScore(c), 100);
+    // A line announcing what comes next is not a recap, even when quoted correctly (8 Dec, C05).
+    const fwd = v4.structureChecks({ ...full, recap: { present: true, quote: 'next we will see nodes pointers traversal and insertion' } }, { ...sl, close: sl.close + ' next we will see nodes pointers traversal and insertion' });
+    assert.strictEqual(fwd.recap, false);
     const half = v4.structureChecks({ ...full, recap: { present: false }, transitions: full.transitions.map((t, i) => i ? { ...t, quote: 'a quote that is not there at all in this window' } : t) }, sl);
     // outline 1, recap 0, transitions 1/3, order 1 -> 58.3
     assert.strictEqual(Math.round(v4.structureScore(half)), 58);
@@ -992,6 +995,22 @@ const ang = (type, difficulty) => ({ type, difficulty, focus: `${type} ${difficu
     assert.strictEqual(r.teachingScore, 100, JSON.stringify(r.components.map(x => [x.id, x.percent])));
     assert.deepStrictEqual(r.teachingScoreParts.sort(), ['clarity', 'depth', 'examples', 'structure']);
     assert.ok(!r.teachingScoreParts.includes('pace'), 'pace is a measurement beside the score, not part of it');
+  });
+
+  await test('D60', 'teaching v4 on the teacher screen: the four judged parts make the score, measurements are listed apart, flags carried', async () => {
+    const v4 = require('../engine/intelligence/teachingReportV4');
+    const comp = (id, percent, extra = {}) => ({ id, label: id, value: percent / 100, percent, reason: id + ' reason', best: [{ time: '1:00', quote: 'q ' + id }], improve: percent < 100 ? 'fix ' + id : null, ...extra });
+    const r = { available: true, judges: ['a', 'b'], pointsRated: 12, lectureType: 'THEORY', teachingScore: 70,
+      components: [comp('clarity', 80), comp('examples', 50), comp('depth', 70), comp('structure', 80, { checks: { outline: 'yes' } }), { id: 'pace', label: 'Pace', value: 1, reason: '150 wpm' }, { id: 'checks', label: 'Questions put to the class', value: null, informational: true, reason: '3 questions' }],
+      statementsToCheck: { checked: 20, unchecked: 1, flags: [{ time: '5:00', quote: 'a wrong thing', why: 'because', correct: 'right thing' }] } };
+    const t = v4.toClientShape(r);
+    assert.strictEqual(t.version, 'teaching-v4'); assert.strictEqual(t.overall, 70); assert.strictEqual(t.confidence, 'HIGH');
+    assert.deepStrictEqual(t.dimensions.filter(d => d.kind === 'judged').map(d => d.key), ['clarity', 'examples', 'depth', 'structure']);
+    assert.deepStrictEqual(t.dimensions.filter(d => d.kind === 'measured').map(d => [d.key, d.percent]), [['pace', 100], ['checks', null]]);
+    assert.strictEqual(t.dimensions[1].rating, 2, '50 is nearest level 2 (35)'); assert.strictEqual(t.dimensions[0].rating, 3);
+    assert.strictEqual(t.improvements[0], 'fix examples', 'the weakest judged part comes first');
+    assert.strictEqual(t.statementsToCheck.flags.length, 1);
+    assert.strictEqual(v4.toClientShape({ available: false, reason: 'busy' }).available, false);
   });
 
   const failed = results.filter(r => !r.ok);

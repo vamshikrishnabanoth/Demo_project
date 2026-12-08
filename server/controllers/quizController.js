@@ -5716,10 +5716,11 @@ function buildTopicOnlyAnalysis(topic, wordCount) {
 /** Maps the shared lecture model to the analyze-depth response (keeps legacy fields for older UI code). */
 function buildAnalysisFromLectureModel(model, wordCount) {
     const cap = model.capacity;
-    // Teaching report v2 is prepared on request (GET /teaching-score/:id) after calibration; until then it is pending.
+    // The teaching report is prepared on request (GET /teaching-score/:id) after calibration; until then it is pending.
+    const ready = model.teaching && model.teaching.version === teachingVersion() && !model.teaching.pending;
     const teaching = process.env.TEACHING_SCORE_VERSION === 'v1' ? (model.teaching || { available: false })
-        : (model.teaching && model.teaching.version === 'teaching-v2' ? model.teaching : { available: false, pending: true, reason: 'The teaching review is being prepared.' });
-    if (process.env.TEACHING_SCORE_VERSION !== 'v1' && !(model.teaching && model.teaching.version === 'teaching-v2')) model.teaching = teaching;
+        : (ready ? model.teaching : { available: false, pending: true, reason: 'The teaching review is being prepared.' });
+    if (process.env.TEACHING_SCORE_VERSION !== 'v1' && !ready) model.teaching = teaching;
     const chapters = model.segments.map((s, i) => ({
         id: `ch_${String(i + 1).padStart(2, '0')}`,
         title: s.title,
@@ -5894,14 +5895,35 @@ exports.replaceQuestion = async (req, res) => {
     }
 };
 
-/** Teaching report v2 (engine/intelligence/teachingScoreV2.js): computed once per calibrated reading, then cached. */
+/** Which teaching report the product serves: v4 (rubric levels judged by two model families) unless
+ *  TEACHING_SCORE_VERSION=v2 asks for the measured-only report. */
+function teachingVersion() { return process.env.TEACHING_SCORE_VERSION === 'v2' ? 'teaching-v2' : 'teaching-v4'; }
+
+/** Teaching report: computed once per calibrated reading, then cached on the lecture model. When the v4 judges are
+ *  busy, the measured v2 report is returned for now (marked as such) and not cached, so the next request tries v4 again. */
 const teachingInFlight = new Map();
-async function ensureTeachingV2(lm) {
-    if (lm.teaching && lm.teaching.version === 'teaching-v2' && !lm.teaching.pending) return lm.teaching;
+async function ensureTeaching(lm) {
+    const want = teachingVersion();
+    if (lm.teaching && lm.teaching.version === want && !lm.teaching.pending) return lm.teaching;
     if (!teachingInFlight.has(lm.id)) {
         teachingInFlight.set(lm.id, (async () => {
             try { await lectureModel.ensureCalibrated(lm); } catch (_) {}
             const v2 = require('../engine/intelligence/teachingScoreV2');
+            if (want === 'teaching-v4') {
+                const v4 = require('../engine/intelligence/teachingReportV4');
+                const t0 = Date.now();
+                let r = null;
+                try { r = await v4.teachingReportV4(lm); } catch (e) { r = { available: false, reason: e.message }; }
+                console.log(`[TeachingV4] ${lm.id}: ${r && r.available ? `score ${r.teachingScore}, ${r.pointsRated} points, judges ${(r.judges || []).join('+')}` : `unavailable (${r && r.reason})`} in ${Math.round((Date.now() - t0) / 1000)}s`);
+                if (r && r.available) {
+                    const t = v4.toClientShape(r);
+                    lm.teaching = t;
+                    try { lectureModel.saveModel && lectureModel.saveModel(lm); } catch (_) {}
+                    return t;
+                }
+                const fallback = v2.toClientShape(await v2.teachingReport(lm));
+                return { ...fallback, caveat: `${fallback.caveat || ''} The detailed review could not run just now (${(r && r.reason) || 'judges busy'}); this is the measured summary. Open the lecture again later for the full review.`.trim() };
+            }
             const t = v2.toClientShape(await v2.teachingReport(lm));
             lm.teaching = t;
             try { lectureModel.saveModel && lectureModel.saveModel(lm); } catch (_) {}
@@ -5916,13 +5938,14 @@ exports.getTeachingScore = async (req, res) => {
     if (!lm) return res.status(404).json({ msg: 'Lecture analysis not found. Please re-add the material.' });
     if (process.env.TEACHING_SCORE_VERSION === 'v1') return res.json({ pending: Boolean(lm.teaching && lm.teaching.pending), teaching: lm.teaching || null, level: lm.level, intent: lm.intent });
     try {
-        const teaching = await ensureTeachingV2(lm);
+        const teaching = await ensureTeaching(lm);
         return res.json({ pending: false, teaching, level: lm.level, intent: lm.intent });
     } catch (e) {
         return res.json({ pending: false, teaching: { available: false, reason: `The teaching report could not be prepared: ${e.message}` }, level: lm.level, intent: lm.intent });
     }
 };
-exports._ensureTeachingV2 = ensureTeachingV2;
+exports._ensureTeaching = ensureTeaching;
+exports._ensureTeachingV2 = ensureTeaching;
 
 exports.analyzeDepth = async (req, res) => {
     try {
