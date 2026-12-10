@@ -1802,7 +1802,7 @@ const generateQuestions = async (...args) => {
             if (t) {
                 const note = served.length >= count
                     ? `All ${count} questions were prepared and checked after the lecture was read.`
-                    : `${served.length} of ${count} questions were prepared and checked after the lecture was read; ${rest.length} were written now.`;
+                    : `${served.length} of ${count} questions were prepared and checked after the lecture was read; ${rest.length} ${rest.length === 1 ? "was" : "were"} written now.`;
                 // The live part's notice counted only its own share; restate it against the whole request.
                 const liveNote = String(t.pipelineNotice || '').replace(/Delivering (\d+) of (\d+) requested/, `Delivering ${all.length} of ${count} requested`);
                 t.pipelineNotice = all.length < count || liveNote ? `${note}${liveNote ? ' ' + liveNote : ''}` : note;
