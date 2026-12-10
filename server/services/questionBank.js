@@ -85,6 +85,8 @@ async function fillOne(lm, deps) {
     let idle = 0;
     for (let round = 0; round < 6 && idle < 2; round++) {
       const b = load(lm.id);
+      // Questions banked at another level before 10 Dec do not count towards this one.
+      if (d !== 'balanced' && b.items[d]) { const n0 = b.items[d].length; b.items[d] = b.items[d].filter(q => String(q.difficulty || '').toLowerCase() === d.toLowerCase()); if (b.items[d].length !== n0) save(b); }
       const have = (b.items[d] || []).length;
       if (have >= target) break;
       await waitForTeachers();
