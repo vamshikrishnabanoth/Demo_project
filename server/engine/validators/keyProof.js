@@ -224,6 +224,12 @@ For EACH question, without being told the key:
 Return JSON only: {"proofs":[{"q":1,"answer":"B","lecture":"B","alsoCorrect":[],"quote":"...","solver":"function solve(){ ... }"}]}`;
 }
 
+/** Groq models for a second opinion, the questions' writer last (a model re-checking its own question is weak evidence). */
+function otherThanWriter(qs, models) {
+  const w = new Set(qs.map(q => q && q.metadata && q.metadata.writerModel).filter(Boolean));
+  return [...models.filter(m => !w.has(m)), ...models.filter(m => w.has(m))];
+}
+
 /** Second computation for value answers, by a different model family (Groq gpt-oss-120b), solve() only. */
 async function secondComputation(qs, deps) {
   if (deps.secondSolver) return deps.secondSolver(qs);
@@ -236,7 +242,8 @@ async function secondComputation(qs, deps) {
     prompt: `${body}\n\nFor EACH question write a JavaScript function solve() that computes the correct answer from the data in the question alone, using the standard definitions of the subject (state your convention in a comment). Return the computed VALUE (number, string or array as the correct option would state it), never an option letter. Plain JavaScript and Math only.\nReturn JSON only: {"solvers":[{"q":1,"solver":"function solve(){ ... }"}]}`,
     systemPrompt: 'You are a careful examiner who computes answers independently. Return JSON only.',
     temperature: 0, responseFormat: 'json', maxTokens: 3500, operation: 'KEY_PROOF_SECOND',
-    model: 'openai/gpt-oss-120b', groqModels: ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b'], noGeminiFallback: true, reasoningEffort: 'medium'
+    ...(() => { const m = otherThanWriter(qs, ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b']); return { model: m[0], groqModels: m }; })(),
+    noGeminiFallback: true, reasoningEffort: 'medium'
   });
   const d = safeParseJson(raw, null) || {};
   const list = Array.isArray(d.solvers) ? d.solvers : [];
@@ -265,7 +272,8 @@ async function secondLectureVerdict(qs, lm, deps) {
     prompt: `${body}\n\nFor EACH question decide from the LECTURE TEXT ONLY (passage and more of the lecture), not from general knowledge:\n"lecture": the letter of the option the lecture establishes - its sentences, code or worked example state the fact or rule the option follows from (applying a taught rule to new numbers counts; where the lecture's own code or statements differ from general knowledge, the lecture decides) - or "NONE" when the answer rests on something the lecture never describes.\n"quote": the shortest sentence(s) of the lecture text that establish it, copied word for word ("" for NONE).\nReturn JSON only: {"verdicts":[{"q":1,"lecture":"B","quote":"..."}]}`,
     systemPrompt: 'You are an exacting examiner who checks what a lecture actually taught. Quotes must be copied character for character. Return JSON only.',
     temperature: 0, responseFormat: 'json', maxTokens: 4000, operation: 'KEY_PROOF_LECTURE',
-    model: 'openai/gpt-oss-120b', groqModels: ['openai/gpt-oss-120b'], noGeminiFallback: true, reasoningEffort: 'medium'
+    ...(() => { const m = otherThanWriter(qs, ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b']); return { model: m[0], groqModels: m }; })(),
+    noGeminiFallback: true, reasoningEffort: 'medium'
   });
   const d = safeParseJson(raw, null) || {};
   const list = Array.isArray(d.verdicts) ? d.verdicts : [];

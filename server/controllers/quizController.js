@@ -608,57 +608,6 @@ const generateFallbackMockQuestions = (count = 5) => {
     return questions;
 };
 
-const generateFallbackQuestions = async (type, content, count = 5, difficulty = 'Medium', targetRatios = null, inputs = null) => {
-    console.log(`🔄 Initiating MCQ Engine Generation (8-Stage Pipeline)...`);
-
-    const safeContent = (content && typeof content === 'string') ? content : '';
-
-    try {
-        const { generateMCQPipeline } = require('../engine/mcqEngine');
-        const pipelineRes = await generateMCQPipeline({
-            content: safeContent,
-            inputs: Array.isArray(inputs) && inputs.length > 0 ? inputs : undefined,
-            difficulty,
-            requestedCount: count
-        });
-
-        if (pipelineRes && pipelineRes.questions && pipelineRes.questions.length > 0) {
-            console.log(`✅ MCQ Engine Pipeline successful! Generated ${pipelineRes.questions.length} questions.`);
-            return pipelineRes.questions.map(q => ({
-                questionText: q.questionText || q.question,
-                question: q.questionText || q.question,
-                options: (q.options || []).slice(0, 4),
-                correctAnswer: q.correctAnswer,
-                explanation: q.explanation || 'Academic rationale supported by source text.',
-                sourceEvidence: q.sourceEvidence || [],
-                qualityScore: q.qualityScore || 1.0,
-                validationWarnings: q.validationWarnings || [],
-                points: 10,
-                type: 'multiple-choice'
-            }));
-        }
-    } catch (engineErr) {
-        console.error(`⚠️ MCQ Engine Pipeline error:`, engineErr.message);
-        const isUserOrConfigError = engineErr.statusCode === 400 ||
-            engineErr.code === 'NON_ACADEMIC_CONTENT' ||
-            engineErr.code === 'LIVE_GENERATOR_UNAVAILABLE' ||
-            (engineErr.message && (
-                engineErr.message.includes('400') ||
-                engineErr.message.includes('Non-academic') ||
-                engineErr.message.includes('No educational') ||
-                engineErr.message.includes('LIVE_GENERATOR_UNAVAILABLE')
-            ));
-
-        const isMockAllowed = process.env.ALLOW_MOCK_FALLBACK === 'true' && process.env.NODE_ENV !== 'production';
-        if (isUserOrConfigError || !isMockAllowed) {
-            throw engineErr;
-        }
-    }
-
-    console.log(`⚠️ Returning pre-formatted editable fallback questions.`);
-    return generateFallbackMockQuestions(count);
-};
-
 // Helper to parse PPTX (via officeParser) or binary PPT (via stream decoding)
 const parsePptOrPptx = async (filePath) => {
     const ext = path.extname(filePath).toLowerCase();
@@ -1681,78 +1630,9 @@ const generateQuestionsCore = async (type, content, count = 5, difficulty = 'Med
         throw err;
     }
 
-    const AI_SERVICE_URL = process.env.AI_SERVICE_URL || 'http://localhost:8000';
-
-    const getFallbackContent = () => {
-        if (inputs && inputs.length > 0) {
-            return inputs
-                .filter(inp => inp.type !== 'image' && inp.content)
-                .map(inp => inp.content)
-                .join('\n\n');
-        }
-        return content;
-    };
-
-    // Probe the AI Service first — instant fallback if completely offline
-    const isOnline = await checkAiServiceOnline(AI_SERVICE_URL);
-    if (!isOnline) {
-        console.log(`⚠️ Fine-Tuned AI is offline. Falling back to Groq Cloud.`);
-        return generateFallbackQuestions(type, getFallbackContent(), count, difficulty, target_ratios, inputs);
-    }
-
-    try {
-        console.log(`🚀 Sending to Fine-Tuned AI at ${AI_SERVICE_URL}: ${type || 'multi-input'} | Count: ${count} | Style: ${questionStyle}`);
-
-        const payload = {
-            count: parseInt(count),
-            difficulty,
-            source_material_id,
-            target_ratios,
-            question_style: questionStyle
-        };
-
-        if (inputs && inputs.length > 0) {
-            payload.inputs = inputs;
-        } else {
-            payload.type = type;
-            payload.content = content;
-        }
-
-        if (topic_weights) {
-            payload.topic_weights = topic_weights;
-        }
-
-        if (taskId) {
-            payload.taskId = taskId;
-        }
-        if (callbackUrl) {
-            payload.callback_url = callbackUrl;
-        }
-        if (isolated_narratives) {
-            payload.isolated_narratives = isolated_narratives;
-        }
-
-        const response = await axios.post(`${AI_SERVICE_URL}/generate`, payload, {
-            headers: { 'Bypass-Tunnel-Reminder': 'true' },
-            timeout: callbackUrl ? 15000 : 300000 // Short handshake timeout if async callback is used
-        });
-
-        if (response.data && response.data.status === 'accepted') {
-            console.log(`🔌 [ASYNC] Local AI accepted task ${taskId}. Handshake complete.`);
-            return 'ACCEPTED';
-        }
-
-        if (response.data && response.data.questions && response.data.questions.length > 0) {
-            console.log(`✅ Fine-Tuned AI delivered ${response.data.questions.length} questions.`);
-            return response.data.questions;
-        }
-
-        console.log(`⚠️ Fine-Tuned AI returned empty — falling back to Groq.`);
-        return generateFallbackQuestions(type, getFallbackContent(), count, difficulty, target_ratios, inputs);
-    } catch (err) {
-        console.error(`❌ Fine-Tuned AI error: ${err.message} — falling back to Groq.`);
-        return generateFallbackQuestions(type, getFallbackContent(), count, difficulty, target_ratios, inputs);
-    }
+    // The lecture pipeline either returns questions or throws. Before 11 Dec an empty result went on to a local
+    // "fine-tuned AI" service that is not deployed, and from there to an older engine: two silent fallbacks.
+    throw new Error('The question pipeline returned no result. Please try again.');
 };
 
 // No longer need extractCloudText because the Python service handles it now

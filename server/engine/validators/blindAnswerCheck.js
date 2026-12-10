@@ -52,6 +52,9 @@ function buildPrompt(list, { lm, passageChars, detectDuplicates }) {
 const SYSTEM = 'You are a careful university examiner taking a multiple-choice quiz. Return JSON only.';
 
 /** Lecture path: key-blind reasoning solve on Groq (gpt-oss-120b first), in small batches to stay under the per-minute token cap. */
+/** The model that wrote a question, when the writer recorded it. */
+const writerOf = (q) => (q && q.metadata && q.metadata.writerModel) || null;
+
 async function callReasoner(prompt, opts = {}) {
   const router = require('../adapter/llmRouter');
   const { safeParseJson } = require('../utils/jsonParser');
@@ -59,6 +62,20 @@ async function callReasoner(prompt, opts = {}) {
   // Hard questions (multi-step computations and procedures) are solved by the strongest reasoning model first:
   // a smaller solver repeated the writer's mistake on a resource-ordering question that broke its own rule.
   if (opts.hard || opts.strong) models = ['openai/gpt-oss-120b', ...models.filter(m => m !== 'openai/gpt-oss-120b')];
+  // Never prefer the model that wrote the question: a model re-solving its own question repeats its own mistakes
+  // (11 Dec audit: gpt-oss-120b wrote Hard questions and also solved them blind). The writer stays only as a last resort.
+  const avoid = (opts.avoid || []).filter(Boolean);
+  if (avoid.length) models = [...models.filter(m => !avoid.includes(m)), ...models.filter(m => avoid.includes(m))];
+  // A doubtful verdict on a question the strongest Groq solver wrote goes to a strong model of another family.
+  if (opts.strong && avoid.includes('openai/gpt-oss-120b')) {
+    try {
+      const r = await lectureModel._internal.callJson({
+        systemPrompt: SYSTEM, prompt, maxTokens: 6000, operation: 'BLIND_ANSWER_CHECK', noGroqFallback: true,
+        models: (process.env.BLIND_CHECK_OTHER_FAMILY || 'gemini-3.5-flash,gemini-3.5-flash-lite').split(',').map(x => x.trim()).filter(Boolean)
+      });
+      return { data: r.data, model: r.model, intended: r.model, fellBack: false };
+    } catch (_) { /* falls through to Groq, where the writer is last */ }
+  }
   // meta: the router fills in the model that actually answered (after any fallback), so the verdict names it.
   const meta = {};
   const raw = await router.complete({
@@ -142,9 +159,11 @@ async function blindAnswerCheck(questions, opts = {}) {
     let flagged = 0; let model = null; let failures = 0; let lastErr = null;
     await Promise.all(batches.map(async (b) => {
       try {
-        const res = await callReasoner(buildPrompt(b, { lm, passageChars, detectDuplicates: false }), { hard: b.some(isHard), strong: Boolean(opts.strong) });
+        const avoid = [...new Set(b.map(writerOf).filter(Boolean))];
+        const res = await callReasoner(buildPrompt(b, { lm, passageChars, detectDuplicates: false }), { hard: b.some(isHard), strong: Boolean(opts.strong), avoid });
         model = res.model;
         flagged += applyAnswers(b, res.data, res.model, FIELD);
+        if (avoid.includes(res.model)) b.forEach(q => { if (q[FIELD]) q[FIELD].sameAsWriter = true; });
       } catch (e) {
         failures++; lastErr = e;
         b.forEach(q => { q[FIELD] = { status: 'NOT_CHECKED', reason: 'Independent check unavailable (provider busy).' }; });
@@ -275,4 +294,4 @@ Does the lecture passage itself state or clearly imply the false version? If yes
   return found;
 }
 
-module.exports = { blindAnswerCheck, blindRejections, lectureDiscrepancies, _buildPrompt: buildPrompt };
+module.exports = { blindAnswerCheck, blindRejections, lectureDiscrepancies, writerOf, _buildPrompt: buildPrompt };

@@ -216,7 +216,14 @@ async function judgeBatch(items, mode, otherStems) {
     operation: 'FINAL_QUALITY_GATE',
     // When Gemini is unavailable and the gate falls back to Groq, Hard questions are judged by the strongest model: the
     // smaller one undercounted reasoning steps and returned no verdict, rejecting every Hard question (S04, 27 Nov).
-    groqModel: items.some(x => String(x.q.difficulty || x.q.metadata?.targetDifficulty || '') === 'Hard') ? 'openai/gpt-oss-120b' : null
+    // But never the model that wrote the batch (11 Dec audit: gpt-oss-120b wrote Hard questions and, when Gemini was
+    // busy, judged them too in 10 of 104 batches). Then the reasoning model of another family judges.
+    groqModel: (() => {
+      const hard = items.some(x => String(x.q.difficulty || x.q.metadata?.targetDifficulty || '') === 'Hard');
+      const writtenBy120 = items.some(x => x.q.metadata && x.q.metadata.writerModel === 'openai/gpt-oss-120b');
+      if (writtenBy120) return 'qwen/qwen3.8-27b';
+      return hard ? 'openai/gpt-oss-120b' : null;
+    })()
   });
   const d = res.data || {};
   const results = Array.isArray(d) ? d : (Array.isArray(d.results) ? d.results : (Object.values(d).find(v => Array.isArray(v)) || []));
