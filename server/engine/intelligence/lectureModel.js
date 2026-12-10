@@ -736,6 +736,37 @@ async function buildLectureModel(opts = {}) {
     }));
     console.log(`[LectureModel] Re-read ${again.length} failed window(s): ${again.length - failedWindows.length} recovered.`);
   }
+  // A dense window can fail twice for the same reason: on Groq's free tier the prompt and the reply share about 8,000
+  // tokens a minute, so a 5,600-token window leaves ~2,200 for its JSON, which is cut off (10 Dec: 2 of 5 windows of a
+  // RAG lecture, and the lecture model lost 23 of 38 points). Such a window is read again as two halves.
+  if (failedWindows.length && process.env.LECTURE_WINDOW_SPLIT !== 'off') {
+    const again = failedWindows.splice(0);
+    await Promise.all(again.map(async (i) => {
+      const w = windows[i];
+      const hs = Math.ceil(w.speech.length / 2), hm = Math.ceil(w.material.length / 2);
+      const halves = [
+        { ...w, speech: w.speech.slice(0, hs), material: w.material.slice(0, hm) },
+        { ...w, speech: w.speech.slice(hs), material: w.material.slice(hm) }
+      ].filter(h => h.speech.length || h.material.length);
+      if (halves.length < 2) { failedWindows.push(i); return; }
+      try {
+        const parts = await Promise.all(halves.map(h => callJson({ systemPrompt: WINDOW_SYSTEM, prompt: windowPrompt(h, ctx), maxTokens: 16000, operation: 'LECTURE_MODEL_WINDOW' })));
+        const merged = {};
+        for (const p of parts) {
+          usage.calls++; usage.providers.add(`${p.provider}:${p.model}`);
+          for (const [k, v] of Object.entries(p.data || {})) {
+            if (Array.isArray(v)) merged[k] = (merged[k] || []).concat(v);
+            else if (!(k in merged)) merged[k] = v;
+          }
+        }
+        results[i] = merged;
+      } catch (e) {
+        console.warn(`[LectureModel] Window ${i + 1}/${windows.length} failed when split in two: ${e.message.slice(0, 160)}`);
+        failedWindows.push(i);
+      }
+    }));
+    console.log(`[LectureModel] Split ${again.length} failed window(s) in two: ${again.length - failedWindows.length} recovered.`);
+  }
   const stageMs = { windows: Date.now() - t0 };
   const stamp = (name, since) => { stageMs[name] = Date.now() - since; };
   if (failedWindows.length === windows.length) {
