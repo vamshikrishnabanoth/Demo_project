@@ -1805,7 +1805,13 @@ const generateQuestions = async (...args) => {
                     : `${served.length} of ${count} questions were prepared and checked after the lecture was read; ${rest.length} ${rest.length === 1 ? "was" : "were"} written now.`;
                 // The live part's notice counted only its own share; restate it against the whole request.
                 const liveNote = String(t.pipelineNotice || '').replace(/Delivering (\d+) of (\d+) requested/, `Delivering ${all.length} of ${count} requested`);
-                t.pipelineNotice = all.length < count || liveNote ? `${note}${liveNote ? ' ' + liveNote : ''}` : note;
+                // Say so when a single-difficulty quiz holds questions the checks placed at another level.
+                const wantLevel = String(args[3] || '').toLowerCase();
+                const off = ['easy', 'medium', 'hard'].includes(wantLevel) ? all.filter(q => String(q.difficulty || '').toLowerCase() !== wantLevel) : [];
+                const byLevel = off.reduce((m, q) => { const l = q.difficulty || 'another level'; m[l] = (m[l] || 0) + 1; return m; }, {});
+                const offNote = off.length ? ` ${Object.entries(byLevel).map(([l, n]) => `${n} ${n === 1 ? 'is' : 'are'} ${l}`).join(' and ')}: the checks found ${off.length === 1 ? 'it does' : 'they do'} not reach ${args[3]}.` : '';
+                t.pipelineNotice = all.length < count || liveNote || offNote ? `${note}${offNote}${liveNote ? ' ' + liveNote : ''}` : note;
+                t.deliveredAtLevel = all.length - off.length;
                 t.requestedCount = count;
                 t.deliveredCount = all.length;
                 t.isPartial = all.length < count;

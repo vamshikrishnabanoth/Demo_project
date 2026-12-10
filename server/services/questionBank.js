@@ -95,12 +95,23 @@ async function fillOne(lm, deps) {
       const fresh = load(lm.id);
       const list = fresh.items[d] || (fresh.items[d] = []);
       const seen = new Set(list.map(stemKey));
-      let added = 0;
+      let added = 0, moved = 0;
+      // A single-difficulty bucket keeps only questions that are still that difficulty after checking. The gate's
+      // replacement pass relabels a one-step "Hard" question Medium and keeps it; on 10 Dec such questions were banked
+      // as Hard and served as Hard (31 of 72 "Hard" questions were Hard). They go to the Balanced bucket instead.
+      const want = d === 'balanced' ? null : d.toLowerCase();
+      const other = fresh.items.balanced || (fresh.items.balanced = []);
+      const seenOther = new Set(other.map(stemKey));
       for (const q of (Array.isArray(got) ? got : [])) {
         const k = stemKey(q);
         if (!k || seen.has(k)) continue;
+        if (want && String(q.difficulty || '').toLowerCase() !== want) {
+          if (!seenOther.has(k) && targets().balanced) { seenOther.add(k); other.push({ ...q, bankedAt: new Date().toISOString() }); moved++; }
+          continue;
+        }
         seen.add(k); list.push({ ...q, bankedAt: new Date().toISOString() }); added++;
       }
+      if (moved) console.log(`[QuestionBank] ${lm.id.slice(0, 10)} ${d}: ${moved} question(s) relabelled below ${d} after checking moved to balanced`);
       fresh.rounds.push({ d, round: round + 1, asked: target - have, added, ms: Date.now() - t0, at: new Date().toISOString() });
       save(fresh);
       console.log(`[QuestionBank] ${lm.id.slice(0, 10)} ${d}: round ${round + 1} added ${added} (now ${list.length}/${target}) in ${Math.round((Date.now() - t0) / 1000)} s`);
@@ -118,7 +129,8 @@ async function take(lm, d, count, { excludeTopics = [], waitMs = 0 } = {}) {
   d = key(d);
   const topicOf = new Map((lm.units || []).map(u => [u.id, u.topic]));
   const ex = new Set((excludeTopics || []).map(String));
-  const ok = (q) => !ex.size || !ex.has(String(topicOf.get(unitOf(q)) || ''));
+  const level = d === 'balanced' ? null : d;
+  const ok = (q) => (!level || String(q.difficulty || '').toLowerCase() === level) && (!ex.size || !ex.has(String(topicOf.get(unitOf(q)) || '')));
   const until = Date.now() + waitMs;
   while (Date.now() < until && (running === lm.id || queue.includes(lm.id)) && (load(lm.id).items[d] || []).filter(ok).length < count) {
     await new Promise(r => setTimeout(r, 3000));
