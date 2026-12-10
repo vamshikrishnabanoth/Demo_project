@@ -1796,6 +1796,7 @@ function planRequest(fullModel, requestedCount, difficulty = 'Balanced', options
   const diffKey = String(difficulty || 'Balanced').toLowerCase();
   // Topics the teacher unticked are left out entirely (their units cannot be selected or used as reserves).
   const excluded = new Set((options.excludeTopics || []).map(t => String(t)));
+  const avoid = new Set((options.avoidUnits || []).map(String));
   const model = excluded.size === 0 ? fullModel : (() => {
     const units = fullModel.units.filter(u => !excluded.has(u.topic));
     return { ...fullModel, units, topics: fullModel.topics.filter(t => !excluded.has(t.name)), capacity: computeCapacity(units) };
@@ -1911,7 +1912,8 @@ function planRequest(fullModel, requestedCount, difficulty = 'Balanced', options
         .filter(u => u.topic === t.name)
         .flatMap(u => u.angles.filter(a => a.difficulty === d).map((a, ai) => ({ unit: u, angle: a, rank: ai })));
       // Different points first (first angle of each point), the more important points first, merely mentioned last.
-      pools[t.name].sort((a, b) => a.rank - b.rank || imp(b.unit) - imp(a.unit) || (a.unit.depth === 'MENTIONED') - (b.unit.depth === 'MENTIONED'));
+      // Points that already have a question waiting (question bank) go after every fresh point of the topic.
+      pools[t.name].sort((a, b) => avoid.has(a.unit.id) - avoid.has(b.unit.id) || a.rank - b.rank || imp(b.unit) - imp(a.unit) || (a.unit.depth === 'MENTIONED') - (b.unit.depth === 'MENTIONED'));
     }
     const caps = Object.fromEntries(Object.entries(pools).map(([k, v]) => [k, v.length]));
     const capSum = Math.max(1, Object.values(caps).reduce((s, x) => s + x, 0));

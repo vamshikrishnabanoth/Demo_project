@@ -1029,11 +1029,12 @@ function resolveGenerationErrorCode(err, pipelineResult) {
     return err?.errorCode || 'FAILED_GENERATION';
 }
 
-const generateQuestions = async (type, content, count = 5, difficulty = 'Medium', source_material_id = null, target_ratios = null, inputs = null, topic_weights = null, taskId = null, callbackUrl = null, isolated_narratives = null, questionStyle = 'MIXED', deficitPolicy = null, inputModality = null, capacityPolicy = 'ALLOW_SCOPE_SUPPLEMENTARY', lectureModelId = null) => {
+const generateQuestionsCore = async (type, content, count = 5, difficulty = 'Medium', source_material_id = null, target_ratios = null, inputs = null, topic_weights = null, taskId = null, callbackUrl = null, isolated_narratives = null, questionStyle = 'MIXED', deficitPolicy = null, inputModality = null, capacityPolicy = 'ALLOW_SCOPE_SUPPLEMENTARY', lectureModelId = null) => {
     // Time budget (C7): a quiz answers within QUIZ_TIME_BUDGET_MS of Generate (default 2 min) with what is proven by
     // then; no check is skipped to meet it, the notice reports what was left. A replacement (count 1) inherits none.
     const genStartedAt = Date.now();
-    const QUIZ_BUDGET_MS = Math.max(30000, parseInt(process.env.QUIZ_TIME_BUDGET_MS, 10) || 120000);
+    // A background question-bank fill passes its own, longer budget (lectureModelId.budgetMs); a teacher waits for neither.
+    const QUIZ_BUDGET_MS = Math.max(30000, (lectureModelId && typeof lectureModelId === 'object' && Number(lectureModelId.budgetMs)) || parseInt(process.env.QUIZ_TIME_BUDGET_MS, 10) || 120000);
     // The budget clock starts once the lecture is read (below); a first read after a reading-version bump took most of
     // the 2 minutes and left 6 of 10 delivered (live, 29 Nov).
     let budgetStartedAt = genStartedAt;
@@ -1231,6 +1232,7 @@ const generateQuestions = async (type, content, count = 5, difficulty = 'Medium'
             excludeTopics: Array.isArray(lmOptions.excludeTopics) ? lmOptions.excludeTopics : [],
             fillOtherTiers: (deficitPolicy || 'FILL_WITH_MEDIUM') === 'FILL_WITH_MEDIUM',
             replace: lmOptions.replace || null,
+            avoidUnits: Array.isArray(lmOptions.avoidUnits) ? lmOptions.avoidUnits : [],
             styleGuided,
             styleOverride
         });
@@ -1754,6 +1756,68 @@ const generateQuestions = async (type, content, count = 5, difficulty = 'Medium'
 };
 
 // No longer need extractCloudText because the Python service handles it now
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Question bank (10 Dec). A lecture read by the preview gets its questions written and proven in the background
+// (services/questionBank.js), so Generate is served from proven questions and only the remainder is written live.
+// ─────────────────────────────────────────────────────────────────────────────
+const questionBank = require('../services/questionBank');
+const BANK_WAIT_MS = () => parseInt(process.env.BANK_WAIT_MS, 10) || 25000;
+
+/** Starts the background fill for a lecture the preview has read (no-op when banked already or BANK=off). */
+function startQuestionBank(lm) {
+    if (!lm || !lm.ok || !questionBank.enabled()) return;
+    questionBank.fill(lm, {
+        generate: (n, d, { avoidUnits, budgetMs }) => generateQuestionsCore(null, null, n, d === 'balanced' ? 'Balanced' : d.charAt(0).toUpperCase() + d.slice(1),
+            null, null, inputsFromLectureModel(lm), null, null, null, null, 'MIXED', 'STRICT', null, 'ALLOW_SCOPE_SUPPLEMENTARY',
+            { id: lm.id, bankFill: true, budgetMs, avoidUnits })
+    });
+}
+
+const generateQuestions = async (...args) => {
+    const lmArg = args[15];
+    const id = lmArg && typeof lmArg === 'object' ? lmArg.id : lmArg;
+    const plain = !lmArg || typeof lmArg !== 'object' || (!lmArg.replace && !lmArg.bankFill && !lmArg.styleOverride);
+    const count = parseInt(args[2], 10) || 0;
+    const lm = id && plain && questionBank.enabled() && count > 1 ? lectureModel.getById(id) : null;
+    if (!lm || !lm.ok) return generateQuestionsCore(...args);
+    questionBank.beginLive();
+    try {
+        const taskId = args[8];
+        if (taskId) updateTaskStage(taskId, 0, 'Collecting questions prepared after reading');
+        const served = await questionBank.take(lm, args[3] || 'Balanced', count, { excludeTopics: (lmArg && lmArg.excludeTopics) || [], waitMs: BANK_WAIT_MS() });
+        if (!served.length) { const out = await generateQuestionsCore(...args); startQuestionBank(lm); return out; }
+        console.log(`[QuestionBank] ${id.slice(0, 10)}: served ${served.length} of ${count} from the bank${served.length < count ? `; writing ${count - served.length} now` : ''}`);
+        let rest = [];
+        if (served.length < count) {
+            const a = args.slice();
+            a[2] = count - served.length;
+            a[15] = { ...(typeof lmArg === 'object' ? lmArg : { id }), avoidUnits: [...new Set(served.map(q => q.lectureSource && q.lectureSource.unitId).filter(Boolean))] };
+            rest = (await generateQuestionsCore(...a)) || [];
+            if (!Array.isArray(rest)) rest = [];
+        }
+        const all = [...served, ...rest];
+        if (taskId) {
+            const t = getTask(taskId);
+            if (t) {
+                const note = served.length >= count
+                    ? `All ${count} questions were prepared and checked after the lecture was read.`
+                    : `${served.length} of ${count} questions were prepared and checked after the lecture was read; ${rest.length} were written now.`;
+                // The live part's notice counted only its own share; restate it against the whole request.
+                const liveNote = String(t.pipelineNotice || '').replace(/Delivering (\d+) of (\d+) requested/, `Delivering ${all.length} of ${count} requested`);
+                t.pipelineNotice = all.length < count || liveNote ? `${note}${liveNote ? ' ' + liveNote : ''}` : note;
+                t.requestedCount = count;
+                t.deliveredCount = all.length;
+                t.isPartial = all.length < count;
+                t.bank = { served: served.length, live: rest.length };
+            }
+        }
+        startQuestionBank(lm); // refill what was served
+        return all;
+    } finally {
+        questionBank.endLive();
+    }
+};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // REL-12: Durable Broadcast Lease & Atomic Delivery Management
@@ -5973,6 +6037,7 @@ exports.analyzeDepth = async (req, res) => {
                 const cachedModel = cachedModelId ? lectureModel.getById(cachedModelId) : null;
                 const calibrationCurrent = cachedModel && cachedModel.calibration && cachedModel.calibration.version === lectureModel.CALIBRATION_VERSION;
                 if (!cachedModelId || cachedData?.lectureModel?.isTopicOnly || calibrationCurrent) {
+                    if (cachedModel && !cachedModel.incomplete) startQuestionBank(cachedModel);
                     return res.json(cachedData);
                 }
             } catch (_) {}
@@ -5998,6 +6063,7 @@ exports.analyzeDepth = async (req, res) => {
                 }
                 if (tm && tm.ok && tm.units.length > 0) {
                     const payload = buildAnalysisFromLectureModel(tm, wordCount);
+                    startQuestionBank(tm);
                     payload.isTopicMode = true;
                     payload.whatWasTaught = `Topic only: questions will come from standard reference notes on "${topicName}" (general knowledge, not your lecture).`;
                     payload.lectureDepth = null;
@@ -6028,6 +6094,8 @@ exports.analyzeDepth = async (req, res) => {
                 }
                 if (model && model.ok && model.units.length >= 1) {
                     const payload = buildAnalysisFromLectureModel(model, wordCount);
+                    // Questions start being written and proven now, while the teacher chooses count and difficulty.
+                    if (!model.incomplete) startQuestionBank(model);
                     // An incomplete read (provider busy) is shown but not cached, so Retry re-reads it.
                     return model.incomplete ? res.json(payload) : sendAndCache(payload);
                 }

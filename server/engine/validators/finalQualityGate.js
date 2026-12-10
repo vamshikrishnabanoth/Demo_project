@@ -285,6 +285,12 @@ async function finalQualityGate(questions, opts = {}) {
       }
     };
     let out = await judgeSplit(batch);
+    // 10 Dec: the judge being busy (rate limit, network) is not a verdict on the questions: wait and judge again,
+    // so a question is rejected for what it says, never because a provider was busy.
+    for (let r = 0; out.error && r < (parseInt(process.env.GATE_RETRIES, 10) || 2); r++) {
+      await new Promise(res => setTimeout(res, (parseInt(process.env.GATE_RETRY_MS, 10) || 15000) * (r + 1)));
+      out = await judgeSplit(batch);
+    }
     if (out.model) models.add(out.model);
     if (Array.isArray(out.duplicates)) dupPairs.push(...out.duplicates);
     for (const item of batch) {

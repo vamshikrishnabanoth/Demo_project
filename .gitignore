@@ -74,3 +74,5 @@ server/data/cache/
 archive/
 server/storage/lecture_model_cache/
 server/storage/vision_text_cache/
+server/storage/question_bank/
+server/storage/embedding_cache/

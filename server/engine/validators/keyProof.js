@@ -304,9 +304,11 @@ async function proveQuestions(questions, lm, deps = {}) {
     rejected.push({ question: q, reasons: [reason], criteria: [code] });
   };
   const call = async (qs, notes) => {
-    for (let attempt = 0; attempt < 2; attempt++) {
+    // 10 Dec: a busy provider is retried (3 tries by default) rather than counted as an unproven question.
+    const tries = Math.max(1, deps.attempts || parseInt(process.env.KEY_PROOF_ATTEMPTS, 10) || 3);
+    for (let attempt = 0; attempt < tries; attempt++) {
       try { const res = await callProver(buildPrompt(qs, lm, notes), deps); if (res && res.data) return res; } catch (_) {}
-      if (attempt === 0) await new Promise(r => setTimeout(r, deps.retryWaitMs ?? (parseInt(process.env.KEY_PROOF_RETRY_MS, 10) || 30000)));
+      if (attempt < tries - 1) await new Promise(r => setTimeout(r, deps.retryWaitMs ?? (parseInt(process.env.KEY_PROOF_RETRY_MS, 10) || 30000)));
     }
     return null;
   };
