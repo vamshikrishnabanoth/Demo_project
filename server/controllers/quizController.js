@@ -1298,6 +1298,18 @@ const generateQuestionsCore = async (type, content, count = 5, difficulty = 'Med
                 sessionInputs.abortSignal = taskObj.abortController.signal;
             }
         }
+        // Hard deadline for a teacher's request: writes still waiting for free-tier capacity are cancelled once the
+        // budget plus a short grace is spent, so a quiz cannot hang (11 Dec: a live Hard request on F04 took 50 min).
+        // A background bank fill has its own longer budget (lmOptions.budgetMs) and is capped the same way.
+        {
+            const capMs = Math.max(30000, timeLeft() + (parseInt(process.env.QUIZ_ABORT_GRACE_MS, 10) || 60000));
+            const deadline = new AbortController();
+            const timer = setTimeout(() => { console.log(`[TimeBudget] deadline reached: cancelling writes still waiting`); deadline.abort(new Error('Time budget spent')); }, capMs);
+            if (timer.unref) timer.unref();
+            sessionInputs.deadlineTimer = timer;
+            sessionInputs.abortSignal = sessionInputs.abortSignal && typeof AbortSignal.any === 'function'
+                ? AbortSignal.any([sessionInputs.abortSignal, deadline.signal]) : (sessionInputs.abortSignal || deadline.signal);
+        }
         // ── Steps 4-5 WRITE and CHECK EACH (engine/mcq/lecturePipeline.js); steps 6-8 follow below.
         if (lmOptions.replace && lmOptions.writeHint) sessionInputs.writeHint = String(lmOptions.writeHint).slice(0, 700);
         if (!(lectureModelId && typeof lectureModelId === 'object' && lectureModelId.replace)) sessionInputs.writeDeadlineAt = budgetStartedAt + Math.round(0.55 * QUIZ_BUDGET_MS);
@@ -1411,7 +1423,10 @@ const generateQuestionsCore = async (type, content, count = 5, difficulty = 'Med
                 // run, so a correct, proven question that needs only one reasoning step keeps its slot under its true label
                 // (relabelled Medium and reported) instead of leaving the slot empty (S04/C01/D06: Hard 0 of 5).
                 // Balanced too: a correct question too shallow for Medium is a good Easy question; dropping it left slots empty.
-                const firstDepth = /^(hard|balanced|mixed)$/.test(String(difficulty || '').toLowerCase()) && process.env.HARD_FIRST_PASS_STRICT !== 'true' ? 'relabel' : undefined;
+                // Except while the background bank fills a Hard bucket: it has time, so a shallow Hard question is rejected
+                // and rewritten deeper (DEEPER_HINT) instead of relabelled on the first pass (11 Dec: D06 banked 0 of 5 Hard).
+                const bankHard = Boolean(lmOptions.bankFill) && String(difficulty || '').toLowerCase() === 'hard';
+                const firstDepth = /^(hard|balanced|mixed)$/.test(String(difficulty || '').toLowerCase()) && process.env.HARD_FIRST_PASS_STRICT !== 'true' && !bankHard ? 'relabel' : undefined;
                 const gate = await runGate(result.questions, Array.isArray(lmOptions.gateContext) ? lmOptions.gateContext : [], firstDepth);
                 // Extra Hard candidates were written (lecturePipeline): keep the requested number, at most the planned
                 // number of Hard ones, in plan order; the rest are set aside (not rejected for quality).
@@ -1607,8 +1622,10 @@ const generateQuestionsCore = async (type, content, count = 5, difficulty = 'Med
                     if (result.stages) tObj.stages = result.stages;
                 }
             }
+            clearTimeout(sessionInputs.deadlineTimer);
             return result.questions;
         }
+        clearTimeout(sessionInputs.deadlineTimer);
         if (result && (result.pipelineStatus === 'FAILED' || !result.questions || result.questions.length === 0)) {
             if (taskId) {
                 const tObj = getTask(taskId);

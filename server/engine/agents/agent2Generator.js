@@ -2402,17 +2402,26 @@ Generate exactly ONE grounded JSON MCQ testing ${target.concept} at ${tier} tier
     }
 
     const fastModel = process.env.AGENT2_MODEL || process.env.GENERATOR_MODEL || 'qwen/qwen3.8-27b';
+    // A single Hard question (depth repair, a gate replacement written with DEEPER_HINT, a batch that failed) is
+    // written by the reasoning model, like Hard batches. Before 11 Dec these went to the fast 27B model, which wrote
+    // one-step questions that the gate then relabelled Medium.
+    const singleHard = tier === 'Hard' && process.env.SINGLE_HARD_FAST !== 'true';
+    const singleMeta = {};
+    const HARD_SINGLE_RULE = `\n\nThis is a HARD question: the student must carry out AT LEAST TWO DEPENDENT reasoning steps (the second uses the result of the first: trace then predict, compute then compare, diagnose then fix, or combine two taught ideas) on concrete material written in the stem. Work the steps out before writing the options; each wrong option is the result of one specific wrong step. Never a definition, a single lookup or one substitution.`;
 
     let responseText;
     try {
       const genTimeoutMs = 300000;
       const genPromise = llmRouter.complete({
+        meta: singleMeta,
         prompt: userPrompt,
-        systemPrompt: systemPrompt,
+        systemPrompt: singleHard ? systemPrompt + HARD_SINGLE_RULE : systemPrompt,
         temperature: 0.2,
-        model: fastModel,
+        ...(singleHard
+          ? { model: 'openai/gpt-oss-120b', groqModels: ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b'], reasoningEffort: 'medium', maxTokens: 5000, operation: 'HARD_SINGLE_GENERATION',
+              rateLimitWaitMs: parseInt(process.env.HARD_RATE_LIMIT_WAIT_MS, 10) || 150000 }
+          : { model: fastModel, maxTokens: 1200 }),
         sessionId: evidencePackage?.sessionId,
-        maxTokens: 1200,
         signal: evidencePackage?.abortSignal || target?.abortSignal
       });
       const genTimeout = new Promise((_, reject) =>
@@ -2849,6 +2858,7 @@ Generate exactly ONE grounded JSON MCQ testing ${target.concept} at ${tier} tier
 
     parsedMCQ.metadata = {
       ...(parsedMCQ.metadata || {}),
+      writerModel: singleMeta.model || (singleHard ? 'openai/gpt-oss-120b' : fastModel),
       dimension: target.dimension || 'Conceptual',
       cognitiveLevel: target.cognitiveLevel || 'Understand',
       targetDifficulty: tier,

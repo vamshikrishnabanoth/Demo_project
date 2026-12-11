@@ -11,7 +11,7 @@
  *   always has the keys first.
  * - Stored as JSON per lecture next to the lecture-model cache. BANK=off disables it.
  *
- * Caps (free-tier tokens): BANK_TARGETS, default "balanced:15,hard:10". Easy and Medium are written live (they pass
+ * Caps (free-tier tokens): BANK_TARGETS, default "hard:10,balanced:15" (Hard is filled first whatever the order). Easy and Medium are written live (they pass
  * the checks quickly), unless listed here.
  */
 const fs = require('fs');
@@ -20,7 +20,7 @@ const path = require('path');
 const DIR = path.join(__dirname, '..', 'storage', 'question_bank');
 const VERSION = 'bank-v1';
 const enabled = () => process.env.BANK !== 'off';
-const targets = () => Object.fromEntries(String(process.env.BANK_TARGETS || 'balanced:15,hard:10').split(',')
+const targets = () => Object.fromEntries(String(process.env.BANK_TARGETS || 'hard:10,balanced:15').split(',')
   .map(x => x.split(':')).filter(x => x.length === 2).map(([k, v]) => [k.trim().toLowerCase(), Math.max(0, parseInt(v, 10) || 0)]));
 const FILL_BUDGET_MS = () => parseInt(process.env.BANK_FILL_BUDGET_MS, 10) || 600000;
 
@@ -80,7 +80,10 @@ async function pump() {
 const waitForTeachers = async () => { while (live > 0) await new Promise(r => setTimeout(r, 3000)); };
 
 async function fillOne(lm, deps) {
-  for (const d of Object.keys(targets())) {
+  // Hard first: it is the scarce level (one reasoning model, ~8K tokens/min); Easy and Medium are written live in
+  // seconds. Filling Balanced first spent the shared keys before any Hard was banked (11 Dec run).
+  const order = Object.keys(targets()).sort((a, b) => (b === 'hard') - (a === 'hard'));
+  for (const d of order) {
     const target = targetFor(lm, d);
     let idle = 0;
     for (let round = 0; round < 6 && idle < 2; round++) {
