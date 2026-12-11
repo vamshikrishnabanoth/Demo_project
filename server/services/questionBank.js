@@ -19,7 +19,10 @@ const path = require('path');
 
 const DIR = path.join(__dirname, '..', 'storage', 'question_bank');
 const VERSION = 'bank-v1';
-const enabled = () => process.env.BANK !== 'off';
+// Opt-in: the bank spends ~100-300K tokens per lecture in the background, which a server on a few free keys cannot
+// afford (11 Dec: 14 lectures used every key's daily quota by 08:00). On with BANK=on, or when BANK_TARGETS is set
+// (the experiment harness); BANK=off always wins.
+const enabled = () => process.env.BANK !== 'off' && (process.env.BANK === 'on' || Boolean(process.env.BANK_TARGETS));
 const targets = () => Object.fromEntries(String(process.env.BANK_TARGETS || 'hard:10,balanced:15').split(',')
   .map(x => x.split(':')).filter(x => x.length === 2).map(([k, v]) => [k.trim().toLowerCase(), Math.max(0, parseInt(v, 10) || 0)]));
 const FILL_BUDGET_MS = () => parseInt(process.env.BANK_FILL_BUDGET_MS, 10) || 600000;
