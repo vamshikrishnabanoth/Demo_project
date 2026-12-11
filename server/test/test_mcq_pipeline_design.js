@@ -1013,6 +1013,32 @@ const ang = (type, difficulty) => ({ type, difficulty, focus: `${type} ${difficu
     assert.strictEqual(v4.toClientShape({ available: false, reason: 'busy' }).available, false);
   });
 
+  await test('D61', 'teaching v4: judges 2+ levels apart on a point -> a third judge decides (median of three), not the average', async () => {
+    const v4 = require('../engine/intelligence/teachingReportV4');
+    const body = (i) => `now that we have seen topic ${i - 1} we need topic ${i} because the teacher explains why it works step by step ${'and then we trace it on the board with an example '.repeat(3)}`;
+    const units = [0, 1].map(i => ({ id: 'U' + i, importance: 'CORE', source: 'SPOKEN', topic: 'T' + i, statement: 's' + i, blocks: ['B' + (i + 1)] }));
+    const blocks = units.map((u, i) => ({ id: 'B' + (i + 1), source: 'SPEECH', start: (i + 1) * 60, text: body(i) }));
+    const lm = { ok: true, hasTiming: true, durationSec: 300, units, blocks };
+    const q = (i) => `now that we have seen topic ${i - 1} we need topic ${i} because`;
+    const judgeAt = (level, fam) => async (prompt) => {
+      if (/ORGANISATION/.test(prompt)) return { family: fam, data: { outline: { present: false }, recap: { present: false }, transitions: [], order: { level: 3 } } };
+      const ps = [...prompt.matchAll(/^P(\d+) \[T(\d+)/gm)];
+      return { family: fam, data: { points: ps.map(m => ({ p: Number(m[1]), clarity: { level, quote: q(Number(m[2])) }, examples: { level: 3, quote: q(Number(m[2])) }, depth: { level: 3, quote: q(Number(m[2])) } })) } };
+    };
+    const v3deps = { classify: false, callJson: async () => ({ model: 'g', data: { checks: [] } }), confirm: async (f) => f.map(() => false) };
+    let tieAsked = 0;
+    const tie = async (prompt) => { tieAsked++; return judgeAt(3, 'third')(prompt); };
+    const r = await v4.teachingReportV4(lm, {}, { judges: [judgeAt(1, 'a'), judgeAt(3, 'b')], tieBreaker: tie, v3: v3deps });
+    const clarity = r.components.find(c => c.id === 'clarity');
+    assert.strictEqual(clarity.percent, 70, 'median of 1, 3, 3 is level 3 (70), not the average level 2 (35)');
+    assert.strictEqual(clarity.resolvedPoints, 2); assert.strictEqual(clarity.uncertainPoints, 0);
+    assert.strictEqual(r.tieBreaker, 'third'); assert.ok(tieAsked >= 1);
+    // Judges within one level: no third judge.
+    tieAsked = 0;
+    await v4.teachingReportV4(lm, {}, { judges: [judgeAt(2, 'a'), judgeAt(3, 'b')], tieBreaker: tie, v3: v3deps });
+    assert.strictEqual(tieAsked, 0);
+  });
+
   const failed = results.filter(r => !r.ok);
   console.log(`\n${results.length - failed.length}/${results.length} passed`);
   process.exit(failed.length ? 1 : 0);

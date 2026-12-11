@@ -202,6 +202,21 @@ function defaultJudges() {
   return [groq('openai/gpt-oss-120b'), second];
 }
 
+/** Tie-breaker: a third model, asked only about points where the two judges are 2+ levels apart. Qwen (Alibaba) when
+ *  the second judge was Gemini; Gemini when Qwen already stood in for it. */
+function defaultTieBreaker(familiesUsed) {
+  const router = () => require('../adapter/llmRouter');
+  const usedQwen = (familiesUsed || []).some(f => /qwen/i.test(String(f)));
+  if (!usedQwen) {
+    const model = process.env.TEACHING_V4_TIE_MODEL || 'qwen/qwen3.8-27b';
+    return async (prompt, sys, maxTokens) => ({ family: model, data: parseJson(await router().complete({ prompt, systemPrompt: sys, model, groqModels: [model], maxTokens, operation: 'TEACHING_SCORE_TIE', noGeminiFallback: true })) });
+  }
+  return async (prompt, sys, maxTokens) => {
+    const res = await require('./lectureModel')._internal.callJson({ systemPrompt: sys, prompt, maxTokens, operation: 'TEACHING_SCORE_TIE', noGroqFallback: true, models: ['gemini-3.5-flash', 'gemini-3.5-flash-lite'] });
+    return { family: res.model || 'gemini', data: res.data };
+  };
+}
+
 const SYS = 'You are a trained classroom observer rating teaching quality from a lecture transcript. Return JSON only.';
 
 /** One judge over all points (batches of 4); returns Map pointId -> {dim: {level, quote, fix}}. */
@@ -235,15 +250,20 @@ function evidenced(rating, excerpt) {
   return { level: level >= 3 && !ok ? 2 : level, capped: level >= 3 && !ok, quote: ok ? quote : '', fix: String((rating && rating.fix) || '').slice(0, 200) };
 }
 
-function dimensionFromPoints(dim, points, perJudge) {
+function dimensionFromPoints(dim, points, perJudge, tieRatings = null) {
   const rows = points.map(p => {
     const levels = perJudge.map(j => evidenced(j.ratings.get(p.id) && j.ratings.get(p.id)[dim], p.excerpt)).filter(Boolean);
     if (!levels.length) return null;
-    const mean = levels.reduce((s, l) => s + l.level, 0) / levels.length;
+    let mean = levels.reduce((s, l) => s + l.level, 0) / levels.length;
     const spread = Math.max(...levels.map(l => l.level)) - Math.min(...levels.map(l => l.level));
+    // Two judges 2+ levels apart: a third judge decides, and the point takes the median of the three (11 Dec: averaging
+    // a 1 and a 3 gave 2, a level neither judge chose).
+    const tie = tieRatings && spread >= 2 ? evidenced(tieRatings.get(p.id) && tieRatings.get(p.id)[dim], p.excerpt) : null;
+    let resolved = false;
+    if (tie && levels.length === 2) { mean = [levels[0].level, levels[1].level, tie.level].sort((a, b) => a - b)[1]; resolved = true; }
     const best = levels.find(l => l.quote) || levels[0];
     const fix = levels.map(l => l.fix).find(Boolean) || '';
-    return { point: p, mean, spread, levels: levels.map(l => l.level), quote: best.quote, fix, capped: levels.some(l => l.capped) };
+    return { point: p, mean, spread: resolved ? 0 : spread, resolved, levels: levels.map(l => l.level), quote: best.quote, fix, capped: levels.some(l => l.capped) };
   }).filter(Boolean);
   if (!rows.length) return null;
   const valueOf = (lv) => { const lo = Math.floor(lv), hi = Math.ceil(lv); return LEVEL_VALUE[lo] + (LEVEL_VALUE[hi] - LEVEL_VALUE[lo]) * (lv - lo); };
@@ -256,15 +276,18 @@ function dimensionFromPoints(dim, points, perJudge) {
   const sorted = [...rows].sort((a, b) => b.mean - a.mean);
   const weakest = [...rows].sort((a, b) => a.mean - b.mean).filter(r => r.mean < 4);
   const uncertain = rows.filter(r => r.spread >= 2).length;
+  const resolvedN = rows.filter(r => r.resolved).length;
   return {
     id: dim, label: LABEL[dim], value: score / 100, percent: pct(score),
     range: judgeScores.length > 1 ? [pct(Math.min(...judgeScores)), pct(Math.max(...judgeScores))] : null,
     levels: RUBRIC[dim], distribution: { level1: dist[0], level2: dist[1], level3: dist[2], level4: dist[3] },
-    reason: `${rows.length} core points rated: ${dist[3]} at level 4, ${dist[2]} at level 3, ${dist[1]} at level 2, ${dist[0]} at level 1 (100 needs level 4 on every point).${uncertain ? ` The two judges disagreed by 2+ levels on ${uncertain}.` : ''}`,
+    reason: `${rows.length} core points rated: ${dist[3]} at level 4, ${dist[2]} at level 3, ${dist[1]} at level 2, ${dist[0]} at level 1 (100 needs level 4 on every point).${resolvedN ? ` A third judge settled ${resolvedN} point${resolvedN === 1 ? '' : 's'} where the two judges were 2+ levels apart.` : ''}${uncertain ? ` The two judges disagreed by 2+ levels on ${uncertain} (no third judge was available).` : ''}`,
     best: sorted.filter(r => r.quote).slice(0, 2).map(r => ({ time: fmtTime(r.point.start), topic: r.point.subtopic || r.point.topic, quote: r.quote, level: Math.round(r.mean) })),
     weakest: weakest.slice(0, 2).map(r => ({ time: fmtTime(r.point.start), topic: r.point.subtopic || r.point.topic, level: Math.round(r.mean), fix: r.fix })),
     improve: weakest[0] && weakest[0].fix ? `${fmtTime(weakest[0].point.start) ? `At ${fmtTime(weakest[0].point.start)} ` : ''}(${weakest[0].point.subtopic || weakest[0].point.topic}): ${weakest[0].fix}` : null,
-    uncertainPoints: uncertain
+    uncertainPoints: uncertain, resolvedPoints: resolvedN,
+    // Per-point levels (final, after evidence rule and tie-break): for validation against human raters and drill-down.
+    pointLevels: rows.map(r => ({ id: r.point.id, level: r.mean, judges: r.levels }))
   };
 }
 
@@ -311,7 +334,20 @@ async function teachingReportV4(lm, opts = {}, deps = {}) {
   const judges = deps.judges || defaultJudges();
   const perJudge = (await Promise.all(judges.map(j => judgePoints(j, points, type)))).filter(j => j.ratings.size);
   if (!perJudge.length) return { available: false, version: 'teaching-v4', reason: 'The teaching judges are busy right now; try again later.' };
-  const quality = POINT_DIMS.map(d => dimensionFromPoints(d, points, perJudge)).filter(Boolean);
+  // Points where the two judges are 2+ levels apart on any dimension go to a third judge (median of three).
+  let tieRatings = null, tieFamily = null;
+  if (perJudge.length === 2 && process.env.TEACHING_V4_TIE !== 'off') {
+    const split = points.filter(p => POINT_DIMS.some(d => {
+      const a = evidenced(perJudge[0].ratings.get(p.id) && perJudge[0].ratings.get(p.id)[d], p.excerpt);
+      const b = evidenced(perJudge[1].ratings.get(p.id) && perJudge[1].ratings.get(p.id)[d], p.excerpt);
+      return a && b && Math.abs(a.level - b.level) >= 2;
+    }));
+    if (split.length) {
+      const tb = deps.tieBreaker || defaultTieBreaker(perJudge.map(j => j.family));
+      try { const t = await judgePoints(tb, split, type); if (t.ratings.size) { tieRatings = t.ratings; tieFamily = t.family; } } catch (_) { /* reported as uncertain */ }
+    }
+  }
+  const quality = POINT_DIMS.map(d => dimensionFromPoints(d, points, perJudge, tieRatings)).filter(Boolean);
   const struct = await structureDim(lm, points, judges);
   const keepV3 = base.components.filter(c => ['coverage', 'material', 'pace', 'checks'].includes(c.id));
   const components = [...quality, struct, ...keepV3].filter(Boolean);
@@ -321,7 +357,7 @@ async function teachingReportV4(lm, opts = {}, deps = {}) {
   const teaching = components.filter(c => [...POINT_DIMS, 'structure'].includes(c.id) && c.value != null);
   return {
     available: true, version: 'teaching-v4', lectureType: type,
-    judges: perJudge.map(j => j.family), pointsRated: points.length,
+    judges: perJudge.map(j => j.family), tieBreaker: tieFamily, pointsRated: points.length,
     // 6 Dec stability test: with one judge a part moved up to 14 points between runs; with two, about 5.
     confidence: perJudge.length >= 2 ? 'two judges' : perJudge.length === 1 ? 'one judge only: scores can move by about 10 points between runs' : 'no judge answered',
     components,
@@ -330,7 +366,7 @@ async function teachingReportV4(lm, opts = {}, deps = {}) {
     teachingScoreParts: teaching.map(c => c.id),
     profileAverage: teaching.length ? pct(100 * teaching.reduce((s, c) => s + c.value, 0) / teaching.length) : null,
     measurements: keepV3.map(c => c.id),
-    method: 'Clarity, examples and depth: each core point is rated 1-4 against a written rubric by two AI judges from different companies, on the teacher\'s own words; a level of 3 or 4 needs a verbatim quote. Level values 0/35/70/100 are averaged. Structure is four checks, each needing a quote: an outline at the start, a recap at the end, signposted topic changes, and a logical order. The teaching score is the mean of these four dimensions. Pace, coverage and material are measurements shown beside it, not part of it. Statements to double-check are confirmed by both judges\' families.',
+    method: 'Clarity, examples and depth: each core point is rated 1-4 against a written rubric by two AI judges from different companies, on the teacher\'s own words; where they are two or more levels apart a third judge decides (median of three); a level of 3 or 4 needs a verbatim quote. Level values 0/35/70/100 are averaged. Structure is four checks, each needing a quote: an outline at the start, a recap at the end, signposted topic changes, and a logical order. The teaching score is the mean of these four dimensions. Pace, coverage and material are measurements shown beside it, not part of it. Statements to double-check are confirmed by both judges\' families.',
     totalLabel: 'Teaching score: mean of clarity, examples, depth and structure. 100 needs level 4 on every core point and every structure check. A guide for the teacher, not a measure of teaching effectiveness.'
   };
 }
@@ -362,7 +398,7 @@ function toClientShape(r) {
     available: true, version: 'teaching-v4', overall: r.teachingScore != null ? r.teachingScore : r.profileAverage,
     lectureType: r.lectureType, pointsRated: r.pointsRated,
     confidence: (r.judges || []).length >= 2 ? 'HIGH' : 'MEDIUM',
-    confidenceReason: (r.judges || []).length >= 2 ? `two AI judges from different companies agreed within the ranges shown; ${r.pointsRated} core points rated` : r.confidence,
+    confidenceReason: (r.judges || []).length >= 2 ? `two AI judges from different companies agreed within the ranges shown${r.tieBreaker ? `; a third (${r.tieBreaker}) settled the points where they were 2+ levels apart` : ''}; ${r.pointsRated} core points rated` : r.confidence,
     dimensions: [...rows, ...measures],
     strengths: byScore.filter(d => d.percent >= 70 && d.evidence.length).slice(0, 2).map(d => `${d.label}: "${d.evidence[0].quote}"${d.evidence[0].where ? ` (${d.evidence[0].where})` : ''}`),
     improvements: byScore.slice().reverse().filter(d => d.percent < 100 && d.improvement).slice(0, 2).map(d => d.improvement),

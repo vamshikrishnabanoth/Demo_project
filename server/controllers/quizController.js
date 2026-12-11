@@ -5884,8 +5884,12 @@ async function ensureTeaching(lm) {
                 console.log(`[TeachingV4] ${lm.id}: ${r && r.available ? `score ${r.teachingScore}, ${r.pointsRated} points, judges ${(r.judges || []).join('+')}` : `unavailable (${r && r.reason})`} in ${Math.round((Date.now() - t0) / 1000)}s`);
                 if (r && r.available) {
                     const t = v4.toClientShape(r);
-                    lm.teaching = t;
-                    try { lectureModel.saveModel && lectureModel.saveModel(lm); } catch (_) {}
+                    // Saved only when both judges answered: a one-judge report moves by ~10 points between runs, so it
+                    // is shown now and the next request tries for two judges (11 Dec).
+                    if ((r.judges || []).length >= 2) {
+                        lm.teaching = t;
+                        try { lectureModel.saveModel && lectureModel.saveModel(lm); } catch (_) {}
+                    }
                     return t;
                 }
                 const fallback = v2.toClientShape(await v2.teachingReport(lm));
