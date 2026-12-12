@@ -28,6 +28,7 @@ const CreateQuizMode    = lazyWithSuspense(() => import('./pages/CreateQuizMode'
 const StudentDashboard  = lazyWithSuspense(() => import('./pages/StudentDashboard'));
 const Assessments       = lazyWithSuspense(() => import('./pages/Assessments'));
 const MyQuizzes         = lazyWithSuspense(() => import('./pages/MyQuizzes'));
+const Insights          = lazyWithSuspense(() => import('./pages/Insights'));
 const AttemptQuiz       = lazyWithSuspense(() => import('./pages/AttemptQuiz'));
 const QuizAttemptSelector = lazyWithSuspense(() => import('./pages/QuizAttemptSelector'));
 const AssessmentReview  = lazyWithSuspense(() => import('./pages/AssessmentReview'));
@@ -103,6 +104,7 @@ function AnimatedRoutes() {
                     <Route path="/create-quiz/voice" element={<Navigate to="/create-quiz/topic" replace />} />
                     <Route path="/pipeline-output"   element={<PageTransition><ProtectedRoute roles={['teacher']}><PipelineOutput /></ProtectedRoute></PageTransition>} />
                     <Route path="/telemetry/:sessionId" element={<PageTransition><ProtectedRoute roles={['teacher', 'admin']}><TelemetryPage /></ProtectedRoute></PageTransition>} />
+                    <Route path="/insights"          element={<PageTransition><ProtectedRoute roles={['teacher', 'admin']}><Insights /></ProtectedRoute></PageTransition>} />
                     <Route path="/my-quizzes"        element={<PageTransition><ProtectedRoute roles={['teacher']}><MyQuizzes /></ProtectedRoute></PageTransition>} />
                     <Route path="/live-room-teacher/:joinCode" element={<FadeTransition><ProtectedRoute roles={['teacher']}><LiveRoomTeacher /></ProtectedRoute></FadeTransition>} />
                     <Route path="/analytics/quiz/:id" element={<PageTransition><ProtectedRoute roles={['student', 'teacher', 'admin']}><QuizAnalytics /></ProtectedRoute></PageTransition>} />

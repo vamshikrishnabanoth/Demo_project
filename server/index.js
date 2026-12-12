@@ -286,6 +286,7 @@ app.use('/api/quiz', require('./routes/quiz'));
 app.use('/api/admin', require('./routes/admin'));
 app.use('/admin', require('./routes/admin'));
 app.use('/api/analytics', require('./routes/analytics'));
+app.use('/api/insights', require('./routes/insights'));
 app.use('/api/search', require('./routes/search'));
 app.use('/api/students', require('./routes/students'));
 app.use('/api/broadcast', require('./routes/broadcast'));

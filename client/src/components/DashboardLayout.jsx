@@ -18,7 +18,8 @@ import {
     Cpu,
     Bell,
     Activity,
-    Radio
+    Radio,
+    BarChart3
 } from 'lucide-react';
 import api from '../utils/api';
 import toast from 'react-hot-toast';
@@ -172,6 +173,7 @@ export default function DashboardLayout({ children, role }) {
     const teacherLinks = [
         { name: 'Home',       path: '/teacher-dashboard', icon: LayoutDashboard },
         { name: 'My Quizzes', path: '/my-quizzes',        icon: BookOpen },
+        { name: 'My Classes', path: '/insights',          icon: BarChart3 },
         { name: 'Profile',    path: '/profile',           icon: User },
     ];
     const studentLinks = [
@@ -182,6 +184,7 @@ export default function DashboardLayout({ children, role }) {
     ];
     const adminLinks = [
         { name: 'Dashboard', path: '/admin-dashboard', icon: LayoutDashboard },
+        { name: 'Insights',  path: '/insights',        icon: BarChart3 },
         { name: 'Profile',   path: '/profile',         icon: User },
     ];
 
