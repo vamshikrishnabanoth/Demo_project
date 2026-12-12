@@ -11,6 +11,7 @@ export const AdminProvider = ({ children }) => {
         students: 0,
         teachers: 0,
         admins: 0,
+        management: 0,
         activeToday: 0,
         onlineNow: 0,
         recentActivity: [],

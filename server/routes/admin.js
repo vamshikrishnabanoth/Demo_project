@@ -53,7 +53,8 @@ router.get('/dashboard', auth, adminOnly, async (req, res) => {
         const students   = countMap['student'] || 0;
         const teachers   = countMap['teacher'] || 0;
         const admins     = countMap['admin']   || 0;
-        const totalUsers = students + teachers + admins;
+        const management = countMap['management'] || 0;
+        const totalUsers = students + teachers + admins + management;
 
         const yesterday   = new Date(Date.now() - 24 * 60 * 60 * 1000);
         const [activeToday, onlineNow] = await Promise.all([
@@ -77,7 +78,7 @@ router.get('/dashboard', auth, adminOnly, async (req, res) => {
             });
             recentActivity = recentUsers.map(u => ({
                 id: u.id,
-                action: u.role === 'teacher' ? 'TEACHER_CREATED' : u.role === 'admin' ? 'ADMIN_CREATED' : 'STUDENT_CREATED',
+                action: u.role === 'teacher' ? 'TEACHER_CREATED' : u.role === 'admin' ? 'ADMIN_CREATED' : u.role === 'management' ? 'MANAGEMENT_CREATED' : 'STUDENT_CREATED',
                 target: u.name || u.username, targetId: u.id,
                 adminName: 'System', details: { role: u.role }, timestamp: u.createdAt
             }));
@@ -99,7 +100,7 @@ router.get('/dashboard', auth, adminOnly, async (req, res) => {
         ]);
 
         res.json({
-            totalUsers, students, teachers, admins, activeToday, onlineNow, recentActivity,
+            totalUsers, students, teachers, admins, management, activeToday, onlineNow, recentActivity,
             charts: {
                 branchDistribution: branchDist.map(b => ({ name: b.studentBranch, value: b._count.id })),
                 yearDistribution:   yearDist.map(y   => ({ name: `Year ${y.year}`, value: y._count.id })),
@@ -123,8 +124,9 @@ router.get('/stats', auth, adminOnly, async (req, res) => {
         const students = countMap['student'] || 0;
         const teachers = countMap['teacher'] || 0;
         const admins   = countMap['admin']   || 0;
-        const total    = students + teachers + admins;
-        res.json({ total, teachers, students, admins });
+        const management = countMap['management'] || 0;
+        const total    = students + teachers + admins + management;
+        res.json({ total, teachers, students, admins, management });
     } catch (err) {
         res.status(500).json({ msg: 'Server error' });
     }
@@ -213,7 +215,7 @@ async function handleCreateUser(req, res, forcedRole = null) {
         return res.status(400).json({ msg: 'Username, email, password, and role are required' });
     }
 
-    if (!['teacher', 'student', 'admin', 'none'].includes(role)) {
+    if (!['teacher', 'student', 'admin', 'management', 'none'].includes(role)) {
         return res.status(400).json({ msg: 'Invalid role' });
     }
 
@@ -269,6 +271,9 @@ router.post('/teachers', auth, adminOnly, (req, res) => handleCreateUser(req, re
 router.post('/teacher', auth, adminOnly, (req, res) => handleCreateUser(req, res, 'teacher'));
 router.post('/admins', auth, adminOnly, (req, res) => handleCreateUser(req, res, 'admin'));
 router.post('/admin', auth, adminOnly, (req, res) => handleCreateUser(req, res, 'admin'));
+// Academic leadership (HOD, academic director): sees the Insights dashboard. studentBranch holds the department an HOD
+// sees; empty = the whole college (academic director).
+router.post('/management', auth, adminOnly, (req, res) => handleCreateUser(req, res, 'management'));
 
 // PUT update user
 router.put('/users/:id', auth, adminOnly, async (req, res) => {
@@ -282,7 +287,7 @@ router.put('/users/:id', auth, adminOnly, async (req, res) => {
         if (username) updateData.username = username.trim();
         if (email) updateData.email = email.trim().toLowerCase();
         if (name !== undefined) updateData.name = name ? name.trim() : null;
-        if (role && ['teacher', 'student', 'admin', 'none'].includes(role)) updateData.role = role;
+        if (role && ['teacher', 'student', 'admin', 'management', 'none'].includes(role)) updateData.role = role;
         if (password && password.trim() !== '') {
             const salt = await bcrypt.genSalt(10);
             updateData.password = await bcrypt.hash(password.trim(), salt);
@@ -663,7 +668,8 @@ router.get('/admins', auth, adminOnly, async (req, res) => {
         const sortCol = req.query.sort    || 'createdAt';
         const sortDir = req.query.sortDir || 'asc';
 
-        const AND_CONDITIONS = [{ role: 'admin' }];
+        // ?role=management lists academic leadership accounts; default: operations (admin) accounts.
+        const AND_CONDITIONS = [{ role: req.query.role === 'management' ? 'management' : 'admin' }];
         if (status === 'suspended') AND_CONDITIONS.push({ isSuspended: true });
         if (status === 'active')    AND_CONDITIONS.push({ isSuspended: false });
         if (search) {

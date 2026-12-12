@@ -108,7 +108,7 @@ export default function Login() {
             clearTimeout(coldStartTimer.current);
             setSubmitStatus('success');
             const targetRole = (loggedInUser?.role || '').toLowerCase().trim();
-            const homeMap = { teacher: '/teacher-dashboard', student: '/student-dashboard', admin: '/admin-dashboard' };
+            const homeMap = { teacher: '/teacher-dashboard', student: '/student-dashboard', admin: '/admin-dashboard', management: '/insights' };
             const destination = homeMap[targetRole] || (targetRole === 'none' ? '/select-role' : '/');
             setTimeout(() => navigate(destination, { replace: true }), 800);
         } catch (err) {

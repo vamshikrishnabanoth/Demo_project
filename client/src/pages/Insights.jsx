@@ -4,7 +4,7 @@ import api from '../utils/api';
 import AuthContext from '../context/AuthContext';
 import DashboardLayout from '../components/DashboardLayout';
 import { cleanQuizTitle } from '../utils/cleanTitle';
-import { BarChart3, Search, Columns, ListChecks, BookOpen, TrendingUp, AlertTriangle, Info, Loader2 } from 'lucide-react';
+import { BarChart3, Search, Columns, ListChecks, BookOpen, TrendingUp, AlertTriangle, Info, Loader2, Link2, Users, GraduationCap } from 'lucide-react';
 
 /*
  * Insights (management dashboard, 12 Dec). One question: is what our teachers teach reaching our students, and where
@@ -14,6 +14,9 @@ import { BarChart3, Search, Columns, ListChecks, BookOpen, TrendingUp, AlertTria
 
 const TABS = [
     { key: 'overview', label: 'Overview', icon: BarChart3 },
+    { key: 'teaching', label: 'Teaching → learning', icon: Link2 },
+    { key: 'students', label: 'Students', icon: Users },
+    { key: 'teachers', label: 'Teachers', icon: GraduationCap },
     { key: 'topic', label: 'Topic search', icon: Search },
     { key: 'compare', label: 'Compare sections', icon: Columns },
     { key: 'questions', label: 'Question insight', icon: ListChecks },
@@ -360,23 +363,164 @@ function Trends({ days }) {
     );
 }
 
+
+/* ── Teaching → learning ──────────────────────────────────────────────────── */
+const GroupBars = ({ title, rows, note }) => (
+    <div>
+        <p className="text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2">{title}</p>
+        {rows.length === 0 ? <p className="text-xs text-slate-400">Not enough rated points yet.</p> : (
+            <ul className="space-y-1.5">{rows.map(r => (
+                <li key={String(r.value)} className="flex items-center gap-3 text-xs">
+                    <span className="w-48 text-slate-700 truncate" title={r.label}>{r.label}</span>
+                    <div className="flex-1 h-4 bg-slate-100 rounded-lg overflow-hidden"><div className="h-full bg-[#fb923c]" style={{ width: `${r.understanding}%` }} /></div>
+                    <span className="w-10 text-right font-bold tabular-nums">{r.understanding}%</span>
+                    <span className={`w-16 text-right ${r.points < 3 ? 'text-amber-600' : 'text-slate-400'}`} title={r.points < 3 ? 'Fewer than 3 points: indicative only' : ''}>{r.points} pt{r.points === 1 ? '' : 's'}</span>
+                </li>
+            ))}</ul>
+        )}
+        {note && <p className="text-[11px] text-slate-500 mt-1">{note}</p>}
+    </div>
+);
+// Below 20 points a rank correlation is too unstable to call strong or weak.
+const corrText = (r, n) => (r == null ? 'not enough points' : `${r > 0 ? '+' : ''}${r} (${n < 20 ? `${n} points: indicative only` : Math.abs(r) >= 0.5 ? 'strong' : Math.abs(r) >= 0.3 ? 'moderate' : 'weak'})`);
+const PointList = ({ items, management }) => items.length === 0 ? <p className="text-xs text-slate-400">None.</p> : (
+    <ul className="space-y-2">{items.map(p => (
+        <li key={`${p.lectureId}${p.unitId}`} className="text-xs border-t border-slate-100 pt-2">
+            <div className="flex items-center gap-2"><Pct m={p} small /><b className="text-slate-900">{p.subtopic || p.topic}</b><span className="text-slate-500">clarity level {Math.round(p.clarity)}{p.time ? ` · at ${p.time}` : ''}</span></div>
+            <p className="text-slate-500 mt-0.5">{p.lecture}{management && p.teacher ? ` · ${p.teacher}` : ''}</p>
+            {p.quote && <p className="text-slate-500 italic mt-0.5">“{p.quote}”</p>}
+        </li>
+    ))}</ul>
+);
+function TeachingLearning({ days, management }) {
+    const { loading, data, error } = useInsights('/insights/teaching-learning', { days }, [days]);
+    if (loading) return <Loading />;
+    if (error) return <Empty>{error}</Empty>;
+    const g = data.groups;
+    return (
+        <div className="space-y-6">
+            <Card className="!p-4"><p className="text-xs text-slate-600 flex gap-2"><Info size={14} className="shrink-0 mt-0.5" /><span>Every question made from a lecture names the point it came from, and the teaching report rated how that point was explained. Here the two meet: <b>how each point was taught</b> against <b>how students answered questions on it</b>. {data.note}</span></p></Card>
+            {data.points === 0 ? <Card><Empty>No quiz answers on questions made from a lecture yet.</Empty></Card> : (<>
+                <div className="grid md:grid-cols-3 gap-4">
+                    <Card className="!p-5"><p className="text-[10px] font-black uppercase tracking-widest text-slate-500">Taught points with answers</p><p className="text-2xl font-black mt-1">{data.points}</p><p className="text-xs text-slate-500">{data.ratedPoints} with an explanation rating</p></Card>
+                    <Card className="!p-5"><p className="text-[10px] font-black uppercase tracking-widest text-slate-500">Clarity vs share correct</p><p className="text-2xl font-black mt-1">{corrText(data.correlation.clarity, data.correlationN.clarity)}</p><p className="text-xs text-slate-500">rank correlation across points</p></Card>
+                    <Card className="!p-5"><p className="text-[10px] font-black uppercase tracking-widest text-slate-500">Examples vs share correct</p><p className="text-2xl font-black mt-1">{corrText(data.correlation.examples, data.correlationN.examples)}</p><p className="text-xs text-slate-500">minutes spent: {corrText(data.correlation.minutes, data.correlationN.minutes)}</p></Card>
+                </div>
+                <Card>
+                    <H note="Share of answers correct on points grouped by how they were taught (each point counts once).">How teaching relates to learning</H>
+                    <div className="grid md:grid-cols-2 gap-6">
+                        <GroupBars title="By clarity of explanation" rows={g.clarity} />
+                        <GroupBars title="By examples and worked practice" rows={g.examples} />
+                        <GroupBars title="By how deep the point went" rows={g.depth} />
+                        <GroupBars title="By delivery" rows={g.delivery} />
+                        <GroupBars title="Teacher's own example" rows={g.example} />
+                        <GroupBars title="Said vs shown" rows={g.shown} />
+                    </div>
+                </Card>
+                <div className="grid md:grid-cols-2 gap-6">
+                    <Card><H note="Explained only briefly (clarity level 1–2) and under 50% correct: a fuller explanation is the likely help.">Revisit the explanation</H><PointList items={data.revisit} management={management} /></Card>
+                    <Card><H note="Explained clearly (level 3–4) but still under 50% correct: look at prerequisites, practice or the question itself.">Explained well, still missed</H><PointList items={data.otherCause} management={management} /></Card>
+                </div>
+            </>)}
+        </div>
+    );
+}
+
+/* ── Students ─────────────────────────────────────────────────────────────── */
+function Students({ days }) {
+    const { loading, data, error } = useInsights('/insights/students', { days }, [days]);
+    if (loading) return <Loading />;
+    if (error) return <Empty>{error}</Empty>;
+    return (
+        <div className="space-y-6">
+            <Card>
+                <H note="Registered students who took at least one quiz, and the average share of the section taking each quiz. Low participation explains many low scores.">Participation</H>
+                {data.participation.length === 0 ? <Empty>No sections yet.</Empty> : (
+                    <table className="w-full text-sm"><thead><tr className="text-left text-[10px] uppercase tracking-widest text-slate-500"><th className="py-2">Section</th><th>Registered</th><th>Took a quiz</th><th>Participation</th><th>Per quiz</th><th>Quizzes</th></tr></thead>
+                        <tbody>{data.participation.map(p => (
+                            <tr key={p.section} className="border-t border-slate-100"><td className="py-2 font-bold">{p.section}</td><td className="tabular-nums">{p.registered ?? '—'}</td><td className="tabular-nums">{p.tookAny}</td>
+                                <td><span className={`px-2 py-0.5 rounded-lg text-xs font-black ${tone(p.participation)}`}>{p.participation == null ? '—' : `${p.participation}%`}</span></td>
+                                <td className="tabular-nums">{p.avgPerQuiz == null ? '—' : `${p.avgPerQuiz}%`}</td><td className="tabular-nums">{p.quizzes}</td></tr>
+                        ))}</tbody></table>
+                )}
+            </Card>
+            {data.speed && <Card className="!p-5"><p className="text-sm text-slate-700">Median answer time <b>{data.speed.medianSeconds}s</b>. <b>{data.speed.fastWrongShare}%</b> of answers were wrong and given in under 5 seconds, which suggests guessing.</p></Card>}
+            <Card>
+                <H note="Students with 3+ quizzes who are under 40% correct overall, or fell 20+ points between their first and last three quizzes. For mentoring, not marks.">Students who may need support ({data.supportCount})</H>
+                {data.supportBySection.length > 0 && <div className="flex flex-wrap gap-2 mb-4">{data.supportBySection.map(x => <span key={x.section} className="px-2.5 py-1 rounded-lg bg-slate-100 text-xs font-bold">{x.section}: {x.students}</span>)}</div>}
+                {data.support.length === 0 ? <Empty>No student matches these signs.</Empty> : (
+                    <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-[10px] uppercase tracking-widest text-slate-500"><th className="py-2">Student</th><th>Section</th><th>Quizzes</th><th>Correct</th><th>Why</th><th>Weakest topics</th></tr></thead>
+                        <tbody>{data.support.map(x => (
+                            <tr key={x.studentId} className="border-t border-slate-100 align-top"><td className="py-2"><b>{x.name}</b><span className="block text-xs text-slate-500">{x.roll}</span></td><td>{x.section || '—'}</td><td className="tabular-nums">{x.quizzes}</td>
+                                <td><span className={`px-2 py-0.5 rounded-lg text-xs font-black ${tone(x.overall)}`}>{x.overall}%</span></td><td className="text-xs text-slate-600">{x.reasons.join('; ')}</td><td className="text-xs text-slate-600">{x.weakTopics.join(', ')}</td></tr>
+                        ))}</tbody></table></div>
+                )}
+            </Card>
+        </div>
+    );
+}
+
+/* ── Teachers ─────────────────────────────────────────────────────────────── */
+function Teachers({ days, management }) {
+    const { loading, data, error } = useInsights('/insights/teachers', { days }, [days]);
+    if (loading) return <Loading />;
+    if (error) return <Empty>{error}</Empty>;
+    return (
+        <div className="space-y-6">
+            <Card className="!p-4"><p className="text-xs text-slate-600 flex gap-2"><Info size={14} className="shrink-0 mt-0.5" /><span>{management ? 'One profile per teacher, in alphabetical order. Read each one with its context: the quiz difficulty mix (easy quizzes raise any class’s marks), the sections taught, and how many lectures were rated. The Teaching → learning tab shows how explanation relates to marks.' : 'Your profile across your lectures and quizzes.'}</span></p></Card>
+            {data.teachers.length === 0 ? <Card><Empty>No quizzes yet.</Empty></Card> : data.teachers.map(t => (
+                <Card key={t.teacherId}>
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div><h3 className="font-black text-slate-900 text-lg">{t.name}</h3>
+                            <p className="text-xs text-slate-500">{t.lectures} lecture{t.lectures === 1 ? '' : 's'} ({t.reports} rated) · {t.quizzes} quizzes · {t.students} students · {t.sections.join(', ') || 'no section recorded'}</p></div>
+                        <div className="text-right"><Pct m={t.understanding} /><p className="text-[10px] text-slate-500 mt-1">students' answers correct</p></div>
+                    </div>
+                    <div className="grid md:grid-cols-3 gap-5 mt-4 text-xs">
+                        <div>
+                            <p className="text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2">Delivery (teaching report)</p>
+                            {!t.delivery ? <p className="text-slate-400">No rated lecture yet.</p> : (<>
+                                <p className="font-black text-slate-900 mb-1">Average {t.delivery.average}/100</p>
+                                <ul className="space-y-1">{t.delivery.parts.map(p => <li key={p.key}>{p.label}: <b>{p.average ?? '—'}</b>{p.first != null && p.latest != null ? <span className="text-slate-500"> (first {p.first} → latest {p.latest})</span> : null}</li>)}</ul>
+                                <p className="text-slate-500 mt-1">Checks for understanding: {t.checksForUnderstanding ?? '—'} · Pace: {t.pace ?? '—'}</p>
+                            </>)}
+                        </div>
+                        <div>
+                            <p className="text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2">How teaching time was spent</p>
+                            {t.timeSpent.length === 0 ? <p className="text-slate-400">No lecture reading.</p> : <ul className="space-y-1">{t.timeSpent.map(x => <li key={x.kind} className="flex items-center gap-2"><span className="w-24">{x.kind}</span><div className="flex-1 h-3 bg-slate-100 rounded"><div className="h-full bg-[#fb923c] rounded" style={{ width: `${x.share}%` }} /></div><span className="w-8 text-right">{x.share}%</span></li>)}</ul>}
+                            {t.difficultyMix && <p className="mt-3 text-slate-600">Quiz mix: Easy {t.difficultyMix.Easy}% · Medium {t.difficultyMix.Medium}% · Hard {t.difficultyMix.Hard}%</p>}
+                        </div>
+                        <div>
+                            <p className="text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2">Topics: share correct</p>
+                            <ul className="space-y-1">{t.topics.slice(0, 8).map(x => <li key={x.topic} className="flex items-center gap-2"><Pct m={x} small /><span>{x.topic}</span></li>)}</ul>
+                            {t.latestImprovements && t.latestImprovements.length > 0 && <div className="mt-3"><p className="text-[10px] font-black uppercase tracking-widest text-slate-500 mb-1">From your latest report</p><ul className="list-disc ml-4 text-slate-600">{t.latestImprovements.map((x, i) => <li key={i}>{x}</li>)}</ul></div>}
+                        </div>
+                    </div>
+                </Card>
+            ))}
+        </div>
+    );
+}
+
 export default function Insights() {
     const { user } = useContext(AuthContext);
     const role = user?.role || 'teacher';
-    const management = role !== 'teacher';
+    const management = role === 'management';
+    const [department, setDepartment] = useState(null);
     const [params, setParams] = useSearchParams();
     const tab = params.get('tab') || 'overview';
     const [days, setDays] = useState(120);
     const [topic, setTopic] = useState(params.get('q') || '');
     const [quizId, setQuizId] = useState(params.get('quiz') || '');
     const go = (k, extra = {}) => setParams({ tab: k, ...extra });
+    // Scope label (an HOD's department), read once from the server.
+    useEffect(() => { if (management) api.get('/insights/quizzes', { params: { days } }).then(r => setDepartment(r.data.department || null)).catch(() => {}); }, [management, days]);
 
     return (
         <DashboardLayout role={role}>
             <div className="max-w-[100rem] mx-auto px-6 py-6 space-y-6">
                 <div className="bg-white border border-slate-200 rounded-3xl p-7 shadow-[0_8px_28px_rgba(15,23,42,0.06)] flex flex-col md:flex-row md:items-end justify-between gap-4">
                     <div>
-                        <p className="text-xs font-black uppercase tracking-widest text-[#ea580c]">{management ? 'Academic insights' : 'My classes'}</p>
+                        <p className="text-xs font-black uppercase tracking-widest text-[#ea580c]">{management ? `Academic insights · ${department ? `${department} department` : 'whole college'}` : 'My classes'}</p>
                         <h1 className="text-3xl font-black tracking-tight text-slate-950 mt-1">Is what we teach reaching students?</h1>
                         <p className="text-sm text-slate-500 mt-1 max-w-3xl">From quiz answers and the lecture readings. For support, not ranking: groups under 5 students show no number, and quiz results describe a class's understanding, not the teacher.</p>
                     </div>
@@ -395,6 +539,9 @@ export default function Insights() {
                 </div>
 
                 {tab === 'overview' && <Overview days={days} onTopic={(t) => { setTopic(t); go('topic', { q: t }); }} onQuiz={(id) => { setQuizId(id); go('questions', { quiz: id }); }} />}
+                {tab === 'teaching' && <TeachingLearning days={days} management={management} />}
+                {tab === 'students' && <Students days={days} />}
+                {tab === 'teachers' && <Teachers days={days} management={management} />}
                 {tab === 'topic' && <TopicSearch days={days} initial={topic} management={management} />}
                 {tab === 'compare' && <Compare days={days} management={management} />}
                 {tab === 'questions' && <Questions days={days} quizId={quizId} setQuizId={setQuizId} management={management} />}

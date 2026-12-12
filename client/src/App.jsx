@@ -56,7 +56,7 @@ const Home = () => {
     if (loading) return <NavigationSkeleton />;
     if (!user) return <Navigate to="/login" replace />;
     const role = (user.role || '').toLowerCase().trim();
-    const homes = { teacher: '/teacher-dashboard', student: '/student-dashboard', admin: '/admin-dashboard' };
+    const homes = { teacher: '/teacher-dashboard', student: '/student-dashboard', admin: '/admin-dashboard', management: '/insights' };
     if (role === 'none') return <Navigate to="/select-role" replace />;
     return <Navigate to={homes[role] ?? '/login'} replace />;
 };
@@ -104,7 +104,7 @@ function AnimatedRoutes() {
                     <Route path="/create-quiz/voice" element={<Navigate to="/create-quiz/topic" replace />} />
                     <Route path="/pipeline-output"   element={<PageTransition><ProtectedRoute roles={['teacher']}><PipelineOutput /></ProtectedRoute></PageTransition>} />
                     <Route path="/telemetry/:sessionId" element={<PageTransition><ProtectedRoute roles={['teacher', 'admin']}><TelemetryPage /></ProtectedRoute></PageTransition>} />
-                    <Route path="/insights"          element={<PageTransition><ProtectedRoute roles={['teacher', 'admin']}><Insights /></ProtectedRoute></PageTransition>} />
+                    <Route path="/insights"          element={<PageTransition><ProtectedRoute roles={['teacher', 'management']}><Insights /></ProtectedRoute></PageTransition>} />
                     <Route path="/my-quizzes"        element={<PageTransition><ProtectedRoute roles={['teacher']}><MyQuizzes /></ProtectedRoute></PageTransition>} />
                     <Route path="/live-room-teacher/:joinCode" element={<FadeTransition><ProtectedRoute roles={['teacher']}><LiveRoomTeacher /></ProtectedRoute></FadeTransition>} />
                     <Route path="/analytics/quiz/:id" element={<PageTransition><ProtectedRoute roles={['student', 'teacher', 'admin']}><QuizAnalytics /></ProtectedRoute></PageTransition>} />
@@ -138,7 +138,7 @@ function AnimatedRoutes() {
                     <Route path="/admin/users"     element={<Navigate to="/admin-dashboard?tab=directory" replace />} />
 
                     {/* Shared pages */}
-                    <Route path="/profile"             element={<PageTransition><ProtectedRoute roles={['student', 'teacher', 'admin']}><Profile /></ProtectedRoute></PageTransition>} />
+                    <Route path="/profile"             element={<PageTransition><ProtectedRoute roles={['student', 'teacher', 'admin', 'management']}><Profile /></ProtectedRoute></PageTransition>} />
 
                     <Route path="/" element={<Home />} />
 

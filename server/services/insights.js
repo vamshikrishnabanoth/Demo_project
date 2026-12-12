@@ -81,11 +81,16 @@ function flatten(quizzes, results) {
       const i = Number.isInteger(Number(a && a.questionIndex)) && a.questionIndex !== null && a.questionIndex !== '' ? Number(a.questionIndex) : pos;
       const q = entry.qs[i];
       if (!q) return;
+      const src = q.lectureSource || {};
+      const tt = Number(a && a.timeTaken);
       rows.push({
         quizId: r.quizId, qIndex: i, studentId: r.studentId, group, at,
         topic: topicOf(q, entry.quiz), subtopic: subtopicOf(q),
         difficulty: String(q.difficulty || 'Medium'),
-        correct: isCorrect(a), option: optionIndex(q, a && a.selectedOption)
+        correct: isCorrect(a), option: optionIndex(q, a && a.selectedOption),
+        lmId: src.lectureModelId || null, unitId: src.unitId || null,
+        teacherId: entry.quiz.createdById || null, teacher: (entry.quiz.createdBy && entry.quiz.createdBy.name) || null,
+        time: Number.isFinite(tt) && tt > 0 ? tt : null
       });
     });
   }
@@ -376,5 +381,188 @@ function buildLectures({ quizzes, results, lectureById = () => null, fullTeachin
   }).sort((a, b) => new Date(b.date) - new Date(a.date));
 }
 
-module.exports = { MIN_GROUP, buildOverview, buildItems, buildCompare, buildTopicSearch, buildLectures, minutesOnTopic, teachingSummary,
+
+/** Spearman rank correlation of paired values (null below 5 pairs). */
+function spearman(xs, ys) {
+  const n = xs.length;
+  if (n < 5) return null;
+  const rank = (v) => { const idx = v.map((x, i) => [x, i]).sort((a, b) => a[0] - b[0]); const r = new Array(n); let i = 0;
+    while (i < n) { let j = i; while (j + 1 < n && idx[j + 1][0] === idx[i][0]) j++; for (let k = i; k <= j; k++) r[idx[k][1]] = (i + j) / 2 + 1; i = j + 1; } return r; };
+  const rx = rank(xs), ry = rank(ys);
+  const mx = rx.reduce((a, b) => a + b, 0) / n, my = ry.reduce((a, b) => a + b, 0) / n;
+  let num = 0, dx = 0, dy = 0;
+  for (let i = 0; i < n; i++) { num += (rx[i] - mx) * (ry[i] - my); dx += (rx[i] - mx) ** 2; dy += (ry[i] - my) ** 2; }
+  return dx && dy ? Math.round(100 * num / Math.sqrt(dx * dy)) / 100 : null;
+}
+
+const LEVEL_NAME = { 1: 'only named or confusing', 2: 'stated, no why', 3: 'clear with the why', 4: 'clear, why, and connected' };
+
+/**
+ * Teaching meets learning. Every question written from a lecture names the point (unit) it came from, and the teaching
+ * report rated how that point was explained (clarity, examples, depth: levels 1-4). So for each taught point we have
+ * how it was explained and how students answered questions on it. Grouped across points, this shows whether points
+ * explained better were understood better, by explanation level, depth, delivery (demo / conceptual / example),
+ * whether the teacher gave their own example, and minutes spent. It is an association across points, not proof of cause.
+ */
+function buildTeachingLearning({ quizzes, results, lectureById = () => null }) {
+  const rows = flatten(quizzes, results).filter(r => r.lmId && r.unitId);
+  const lms = new Map();
+  const lmOf = (id) => { if (!lms.has(id)) lms.set(id, lectureById(id) || null); return lms.get(id); };
+  const points = [];
+  for (const [k, rs] of groupBy(rows, r => `${r.lmId}#${r.unitId}`)) {
+    const m = measure(rs);
+    if (!m.enough) continue;
+    const [lmId, unitId] = k.split('#');
+    const lm = lmOf(lmId);
+    if (!lm) continue;
+    const unit = (lm.units || []).find(u => u.id === unitId) || null;
+    const seg = (lm.segments || []).find(sg => (sg.unitIds || []).includes(unitId)) || null;
+    const levelOf = (key) => {
+      const d = ((lm.teaching && lm.teaching.dimensions) || []).find(x => x.key === key);
+      const p = d && Array.isArray(d.pointLevels) ? d.pointLevels.find(x => x.id === unitId) : null;
+      return p && p.level != null ? Number(p.level) : null;
+    };
+    points.push({
+      lectureId: lmId, lecture: lm.title || null, unitId, teacher: rs[0].teacher, topic: (unit && unit.topic) || rs[0].topic, subtopic: (unit && unit.subtopic) || rs[0].subtopic,
+      time: seg ? seg.time || null : null, delivery: seg ? seg.delivery || null : null,
+      minutes: seg && Number.isFinite(seg.start) && Number.isFinite(seg.end) ? Math.round((seg.end - seg.start) / 6) / 10 : null,
+      depth: unit ? unit.depth || null : null, example: Boolean(unit && unit.teacherExample), shown: unit ? unit.source === 'BOTH' : null,
+      clarity: levelOf('clarity'), examples: levelOf('examples'), depthLevel: levelOf('depth'),
+      quote: unit && unit.quote ? String(unit.quote).slice(0, 200) : null,
+      ...m
+    });
+  }
+  // Each point counts once (its own share correct), so a point answered by 200 students does not outweigh the rest.
+  const summarise = (key, label, order) => {
+    const by = groupBy(points.filter(p => p[key] != null), p => (typeof p[key] === 'number' ? Math.round(p[key]) : p[key]));
+    const out = [...by.entries()].map(([v, ps]) => ({ value: v, label: label(v), points: ps.length, understanding: Math.round(ps.reduce((n, p) => n + p.understanding, 0) / ps.length) }));
+    return order ? out.sort((a, b) => order(a.value) - order(b.value)) : out;
+  };
+  const DEPTH_ORDER = { MENTIONED: 0, DEFINED: 1, EXPLAINED: 2, DEMONSTRATED: 3, APPLIED: 4, DERIVED: 4 };
+  const rated = points.filter(p => p.clarity != null);
+  const groups = {
+    clarity: summarise('clarity', v => `Level ${v}: ${LEVEL_NAME[v] || ''}`, v => v),
+    examples: summarise('examples', v => `Level ${v}`, v => v),
+    depthLevel: summarise('depthLevel', v => `Level ${v}`, v => v),
+    depth: summarise('depth', v => String(v).toLowerCase(), v => (DEPTH_ORDER[v] != null ? DEPTH_ORDER[v] : 9)),
+    delivery: summarise('delivery', v => String(v).toLowerCase()),
+    example: summarise('example', v => (v ? "teacher gave their own example" : 'no example of their own')),
+    shown: summarise('shown', v => (v ? 'said and shown on a slide' : 'said only'))
+  };
+  const withEx = points.filter(p => p.examples != null), withMin = points.filter(p => p.minutes != null);
+  const corrN = { clarity: rated.length, examples: withEx.length, minutes: withMin.length };
+  const corr = {
+    clarity: spearman(rated.map(p => p.clarity), rated.map(p => p.understanding)),
+    examples: spearman(points.filter(p => p.examples != null).map(p => p.examples), points.filter(p => p.examples != null).map(p => p.understanding)),
+    minutes: spearman(points.filter(p => p.minutes != null).map(p => p.minutes), points.filter(p => p.minutes != null).map(p => p.understanding))
+  };
+  // Where to help: a weakly explained point that students also missed (revisit the explanation), and a well explained
+  // point that students still missed (look elsewhere: prerequisites, the question, practice).
+  const revisit = rated.filter(p => p.clarity <= 2.5 && p.understanding < 50).sort((a, b) => a.understanding - b.understanding).slice(0, 10);
+  const otherCause = rated.filter(p => p.clarity >= 3 && p.understanding < 50).sort((a, b) => a.understanding - b.understanding).slice(0, 10);
+  return { points: points.length, ratedPoints: rated.length, groups, correlation: corr, correlationN: corrN, revisit, otherCause,
+    note: 'Each taught point counts once. Points with fewer than 5 students are left out. An association across points, not proof that one causes the other.' };
+}
+
+/**
+ * Students: participation per section (students who took at least one quiz / registered students), students who
+ * need support (3+ quizzes, under 40% overall, or falling 20+ points between their first and last three quizzes), and
+ * answers given in under 5 seconds that were wrong (likely guessing).
+ */
+function buildStudents({ quizzes, results, sectionSizes = {} }) {
+  const rows = flatten(quizzes, results);
+  const info = new Map(results.map(r => [r.studentId, r.student || {}]));
+  const bySec = groupBy(rows.filter(r => r.group), r => r.group);
+  const participation = [...new Set([...Object.keys(sectionSizes), ...bySec.keys()])].sort().map(g => {
+    const rs = bySec.get(g) || [];
+    const took = new Set(rs.map(r => r.studentId)).size;
+    const size = sectionSizes[g] || null;
+    const quizIds = new Set(rs.map(r => r.quizId));
+    // Average share of the section that took each quiz the section was given.
+    const perQuiz = [...groupBy(rs, r => r.quizId).values()].map(x => new Set(x.map(r => r.studentId)).size);
+    return { section: g, registered: size, tookAny: took, quizzes: quizIds.size,
+      participation: size ? Math.min(100, Math.round(100 * took / size)) : null,
+      avgPerQuiz: size && perQuiz.length ? Math.min(100, Math.round(100 * perQuiz.reduce((a, b) => a + b, 0) / perQuiz.length / size)) : null };
+  });
+  const support = [];
+  for (const [sid, rs] of groupBy(rows, r => r.studentId)) {
+    const perQuiz = [...groupBy(rs, r => r.quizId).entries()].map(([id, x]) => ({ at: Math.min(...x.map(r => r.at)), p: x.filter(r => r.correct).length / x.length })).sort((a, b) => a.at - b.at);
+    if (perQuiz.length < 3) continue;
+    const overall = Math.round(100 * rs.filter(r => r.correct).length / rs.length);
+    const avg = (xs) => Math.round(100 * xs.reduce((n, x) => n + x.p, 0) / xs.length);
+    const first = avg(perQuiz.slice(0, 3)), last = avg(perQuiz.slice(-3));
+    const reasons = [];
+    if (overall < 40) reasons.push(`${overall}% correct over ${perQuiz.length} quizzes`);
+    if (perQuiz.length >= 6 && first - last >= 20) reasons.push(`fell from ${first}% to ${last}%`);
+    if (!reasons.length) continue;
+    // Topics this student missed most (2+ answers on the topic).
+    const weak = [...groupBy(rs, r => r.topic).entries()].map(([t, x]) => ({ t, n: x.length, p: x.filter(r => r.correct).length / x.length }))
+      .filter(x => x.n >= 2).sort((a, b) => a.p - b.p).slice(0, 3).map(x => `${x.t} (${Math.round(100 * x.p)}%)`);
+    const st = info.get(sid) || {};
+    support.push({ studentId: sid, name: st.name || st.username || null, roll: st.username || null, section: groupOf(st), quizzes: perQuiz.length, overall, reasons, weakTopics: weak });
+  }
+  support.sort((a, b) => a.overall - b.overall);
+  const timed = rows.filter(r => r.time != null);
+  const fastWrong = timed.filter(r => r.time < 5 && !r.correct).length;
+  return {
+    participation, support: support.slice(0, 200), supportCount: support.length,
+    supportBySection: [...groupBy(support, x => x.section || 'No section').entries()].map(([g, xs]) => ({ section: g, students: xs.length })).sort((a, b) => b.students - a.students),
+    speed: timed.length ? { answers: timed.length, medianSeconds: (() => { const v = timed.map(r => r.time).sort((a, b) => a - b); return v[Math.floor(v.length / 2)]; })(), fastWrongShare: Math.round(100 * fastWrong / timed.length) } : null
+  };
+}
+
+/**
+ * Teachers: one profile each, alphabetical (never ranked): lectures and quizzes, sections and students reached, how
+ * their classes answered, the quiz difficulty mix (an easy quiz makes any class look good), the delivery-score parts
+ * over time (first vs latest lecture), how teaching time was spent (conceptual / demo / example ...), and checks for
+ * understanding and pace from the teaching report.
+ */
+function buildTeachers({ quizzes, results, lectureById = () => null, fullTeaching = false }) {
+  const rows = flatten(quizzes, results);
+  const out = [];
+  for (const [tid, qs] of groupBy(quizzes, q => q.createdById || (q.createdBy && q.createdBy.name) || 'unknown')) {
+    const name = (qs[0].createdBy && qs[0].createdBy.name) || 'Unknown';
+    const ids = new Set(qs.map(q => q.id));
+    const rs = rows.filter(r => ids.has(r.quizId));
+    const mix = { Easy: 0, Medium: 0, Hard: 0 };
+    for (const q of qs) for (const x of questionsOf(q)) { const d = String(x.difficulty || 'Medium'); const k = /easy/i.test(d) ? 'Easy' : /hard/i.test(d) ? 'Hard' : 'Medium'; mix[k]++; }
+    const totalQ = mix.Easy + mix.Medium + mix.Hard;
+    const lectures = [];
+    const seenLm = new Set();
+    for (const q of qs.slice().sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))) {
+      const id = questionsOf(q).map(x => x.lectureSource && x.lectureSource.lectureModelId).find(Boolean);
+      if (!id || seenLm.has(id)) continue;
+      seenLm.add(id);
+      const lm = lectureById(id);
+      if (lm) lectures.push({ date: q.createdAt, lm });
+    }
+    const minutesBy = {};
+    for (const { lm } of lectures) for (const sg of lm.segments || []) {
+      if (!Number.isFinite(sg.start) || !Number.isFinite(sg.end)) continue;
+      const k = String(sg.delivery || 'other').toLowerCase();
+      minutesBy[k] = (minutesBy[k] || 0) + (sg.end - sg.start) / 60;
+    }
+    const totalMin = Object.values(minutesBy).reduce((a, b) => a + b, 0);
+    const reports = lectures.map(x => ({ date: x.date, title: x.lm.title, t: teachingSummary(x.lm, true), raw: x.lm.teaching })).filter(x => x.t);
+    const measured = (key) => { const v = reports.map(x => ((x.raw.dimensions || []).find(d => d.key === key) || {}).percent).filter(n => n != null); return v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length) : null; };
+    const avgOf = (key) => { const v = reports.map(x => (x.t.dimensions.find(d => d.key === key) || {}).percent).filter(n => n != null); return v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length) : null; };
+    const parts = ['clarity', 'examples', 'depth', 'structure'].map(k => ({ key: k, label: ((reports[0] && reports[0].t.dimensions.find(d => d.key === k)) || {}).label || k, average: avgOf(k),
+      first: reports.length >= 2 ? (reports[0].t.dimensions.find(d => d.key === k) || {}).percent ?? null : null,
+      latest: reports.length >= 2 ? (reports[reports.length - 1].t.dimensions.find(d => d.key === k) || {}).percent ?? null : null }));
+    out.push({
+      teacherId: tid, name, quizzes: qs.length, lectures: lectures.length, reports: reports.length,
+      sections: [...new Set(rs.filter(r => r.group).map(r => r.group))].sort(), students: new Set(rs.map(r => r.studentId)).size,
+      understanding: measure(rs),
+      difficultyMix: totalQ ? { Easy: Math.round(100 * mix.Easy / totalQ), Medium: Math.round(100 * mix.Medium / totalQ), Hard: Math.round(100 * mix.Hard / totalQ) } : null,
+      delivery: reports.length ? { average: Math.round(reports.reduce((n, x) => n + (x.t.overall || 0), 0) / reports.length), parts } : null,
+      timeSpent: totalMin ? Object.entries(minutesBy).map(([k, v]) => ({ kind: k, share: Math.round(100 * v / totalMin) })).sort((a, b) => b.share - a.share) : [],
+      checksForUnderstanding: measured('checks'), pace: measured('pace'),
+      topics: [...groupBy(rs, r => r.topic).entries()].map(([t, x]) => ({ topic: t, ...measure(x) })).sort((a, b) => a.topic.localeCompare(b.topic)),
+      latestImprovements: fullTeaching && reports.length ? (reports[reports.length - 1].t.improvements || []).slice(0, 2) : undefined
+    });
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+module.exports = { MIN_GROUP, buildTeachingLearning, buildStudents, buildTeachers, spearman, buildOverview, buildItems, buildCompare, buildTopicSearch, buildLectures, minutesOnTopic, teachingSummary,
   _internal: { flatten, measure, groupOf, topicOf, optionIndex, weekly, weekStart } };

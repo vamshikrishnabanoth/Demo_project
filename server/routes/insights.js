@@ -13,7 +13,9 @@ const prisma = require('../lib/prisma');
 const insights = require('../services/insights');
 const lectureModel = require('../engine/intelligence/lectureModel');
 
-const MANAGEMENT = new Set(['admin', 'management', 'hod']);
+// Academic leadership only. Operations accounts (role 'admin': student records, perk desk, lunch-pass scanning by
+// security staff) do not see academic data.
+const MANAGEMENT = new Set(['management']);
 const allowed = (req, res, next) => {
   const role = req.user && req.user.role;
   if (MANAGEMENT.has(role) || role === 'teacher') return next();
@@ -27,28 +29,49 @@ const MAX_RESULTS = 20000;
 const memo = new Map();
 const TTL_MS = 300000;
 
-/** Quizzes and completed results in scope for this user and window, cached 5 minutes. */
+/**
+ * Quizzes and completed results in scope for this user and window, cached 5 minutes.
+ * - teacher: their own quizzes.
+ * - management with a department (studentBranch, e.g. "CSE"): an HOD; answers from that department's students, on
+ *   any quiz, plus quizzes made by that department's teachers.
+ * - management without one: the whole college (academic director).
+ */
 async function load(req) {
   const d = days(req);
-  const scope = isManagement(req) ? 'all' : `t:${req.user.id}`;
+  let dept = null;
+  if (isManagement(req)) {
+    const me = await prisma.user.findUnique({ where: { id: req.user.id }, select: { studentBranch: true } }).catch(() => null);
+    const b = me && String(me.studentBranch || '').trim().toUpperCase();
+    dept = b && b !== 'ALL' ? b : null;
+  }
+  const scope = isManagement(req) ? (dept ? `d:${dept}` : 'all') : `t:${req.user.id}`;
   const key = `insights:${scope}:${d}`;
   const hit = memo.get(key);
   if (hit && Date.now() - hit.at < TTL_MS) return hit.data;
   const since = new Date(Date.now() - d * 86400000);
-  const quizWhere = { isTemplate: false, createdAt: { gte: since }, ...(scope === 'all' ? {} : { createdById: req.user.id }) };
-  const quizzes = await prisma.quiz.findMany({
+  const quizWhere = { isTemplate: false, createdAt: { gte: since }, ...(scope.startsWith('t:') ? { createdById: req.user.id } : {}) };
+  let quizzes = await prisma.quiz.findMany({
     where: quizWhere,
-    select: { id: true, title: true, topic: true, questions: true, createdAt: true, templateId: true, createdById: true, createdBy: { select: { name: true, username: true } } },
+    select: { id: true, title: true, topic: true, questions: true, createdAt: true, templateId: true, createdById: true, assignedGroups: true, createdBy: { select: { name: true, username: true, studentBranch: true } } },
     orderBy: { createdAt: 'desc' }, take: 2000
   });
   const ids = quizzes.map(q => q.id);
-  const results = ids.length ? await prisma.result.findMany({
+  let results = ids.length ? await prisma.result.findMany({
     where: { quizId: { in: ids }, status: 'completed' },
-    select: { quizId: true, studentId: true, answers: true, completedAt: true, startedAt: true, student: { select: { studentBranch: true, section: true, year: true } } },
+    select: { quizId: true, studentId: true, answers: true, completedAt: true, startedAt: true, student: { select: { name: true, username: true, studentBranch: true, section: true, year: true } } },
     take: MAX_RESULTS
   }) : [];
+  if (dept) {
+    results = results.filter(r => r.student && String(r.student.studentBranch || '').toUpperCase() === dept);
+    const withAnswers = new Set(results.map(r => r.quizId));
+    quizzes = quizzes.filter(q => withAnswers.has(q.id) || String((q.createdBy && q.createdBy.studentBranch) || '').toUpperCase() === dept);
+  }
   for (const q of quizzes) if (q.createdBy && !q.createdBy.name) q.createdBy.name = q.createdBy.username;
-  const data = { quizzes, results, days: d, truncated: results.length >= MAX_RESULTS };
+  // Section sizes (registered students) for participation.
+  const sizes = await prisma.user.groupBy({ by: ['studentBranch', 'year', 'section'], where: { role: 'student', ...(dept ? { studentBranch: dept } : {}) }, _count: { id: true } }).catch(() => []);
+  const sectionSizes = {};
+  for (const r of sizes) { const g = insights._internal.groupOf(r); if (g) sectionSizes[g] = (sectionSizes[g] || 0) + r._count.id; }
+  const data = { quizzes, results, sectionSizes, department: dept, days: d, truncated: results.length >= MAX_RESULTS };
   memo.set(key, { at: Date.now(), data });
   if (memo.size > 50) memo.delete(memo.keys().next().value);
   return data;
@@ -56,7 +79,7 @@ async function load(req) {
 
 const lectureById = (id) => { try { return lectureModel.getById(id); } catch (_) { return null; } };
 const fail = (res, e) => { console.error('[insights]', e.message); res.status(500).json({ msg: 'Could not build the insights.' }); };
-const meta = (req, data) => ({ scope: isManagement(req) ? 'management' : 'teacher', days: data.days, truncated: data.truncated });
+const meta = (req, data) => ({ scope: isManagement(req) ? 'management' : 'teacher', department: data.department || null, days: data.days, truncated: data.truncated });
 
 // Screens A + E: sections, section x topic map, hardest topics, alerts, weekly trend.
 router.get('/overview', auth, allowed, async (req, res) => {
@@ -116,6 +139,21 @@ router.get('/quizzes', auth, allowed, async (req, res) => {
 // Screen F: lectures with their teaching report (summary for management, full for the teacher).
 router.get('/lectures', auth, allowed, async (req, res) => {
   try { const data = await load(req); res.json({ ...meta(req, data), lectures: insights.buildLectures({ ...data, lectureById, fullTeaching: !isManagement(req) }) }); } catch (e) { fail(res, e); }
+});
+
+// Teaching meets learning: how each point was explained against how students answered questions on it.
+router.get('/teaching-learning', auth, allowed, async (req, res) => {
+  try { const data = await load(req); res.json({ ...meta(req, data), ...insights.buildTeachingLearning({ ...data, lectureById }) }); } catch (e) { fail(res, e); }
+});
+
+// Students: participation per section, students who need support, answering speed.
+router.get('/students', auth, allowed, async (req, res) => {
+  try { const data = await load(req); res.json({ ...meta(req, data), ...insights.buildStudents(data) }); } catch (e) { fail(res, e); }
+});
+
+// Teachers: one profile per teacher (alphabetical, never ranked). A teacher gets only their own.
+router.get('/teachers', auth, allowed, async (req, res) => {
+  try { const data = await load(req); res.json({ ...meta(req, data), teachers: insights.buildTeachers({ ...data, lectureById, fullTeaching: !isManagement(req) }) }); } catch (e) { fail(res, e); }
 });
 
 module.exports = router;

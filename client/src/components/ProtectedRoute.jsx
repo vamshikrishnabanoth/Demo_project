@@ -9,6 +9,7 @@ const ROLE_HOME = {
     teacher: '/teacher-dashboard',
     student: '/student-dashboard',
     admin:   '/admin-dashboard',
+    management: '/insights',
 };
 
 const isDev = import.meta.env.DEV;

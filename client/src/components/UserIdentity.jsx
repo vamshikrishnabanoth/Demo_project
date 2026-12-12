@@ -38,7 +38,7 @@ export const UserProfileCard = ({ user, role }) => {
     };
 
     const displayName = user?.name || user?.username || 'STUDENT';
-    const displayRole = role === 'admin' ? 'ADMIN' : (role || 'STUDENT');
+    const displayRole = role === 'admin' ? 'OPERATIONS' : role === 'management' ? 'ACADEMIC LEADERSHIP' : (role || 'STUDENT');
 
     return (
         <Link

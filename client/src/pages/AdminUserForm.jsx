@@ -3,7 +3,7 @@ import { useNavigate, useParams, useSearchParams, useLocation, Link } from 'reac
 import { 
     ChevronLeft, User, Mail, Lock, Shield, GraduationCap, 
     UserCheck, Briefcase, Eye, EyeOff, Save, KeyRound, 
-    CheckCircle2, ArrowLeft, RefreshCw, AlertCircle
+    CheckCircle2, ArrowLeft, RefreshCw, AlertCircle, BarChart3
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import toast from 'react-hot-toast';
@@ -54,16 +54,33 @@ const ROLE_CONFIGS = {
         heading: 'Faculty Account',
         description: 'Configure teacher identity, credentials, and departmental affiliations.',
     },
+    // Internal role 'admin' (unchanged so existing accounts keep working), shown as Operations: student records,
+    // the perks desk and lunch-pass scanning (also given to security staff). No academic data.
     admin: {
-        label: 'Admin',
+        label: 'Operations',
         tab: 'admins',
         icon: Shield,
         badgeBg: 'bg-purple-50 border-purple-200 text-purple-800',
         accentColor: 'purple',
-        heading: 'Administrator Account',
-        description: 'Provision elevated system access, governance, and directory controls.',
+        heading: 'Operations Account',
+        description: 'Student records, perk redemption desk, lunch-pass scanning. No access to academic insights.',
+    },
+    // Academic leadership: HODs and academic directors. Sees the Insights dashboard only.
+    management: {
+        label: 'Academic Leadership',
+        tab: 'management',
+        icon: BarChart3,
+        badgeBg: 'bg-amber-50 border-amber-200 text-amber-800',
+        accentColor: 'amber',
+        heading: 'Academic Leadership Account',
+        description: 'HOD or academic director: sees the Insights dashboard for their department or the whole college.',
     },
 };
+
+const LEADERSHIP_SCOPE_OPTIONS = [
+    { value: 'ALL', label: 'Whole college (academic director)' },
+    ...FACULTY_DEPT_OPTIONS.map(o => ({ value: o.value, label: `HOD: ${o.label}` })),
+];
 
 function FormField({ label, icon: Icon, required = false, hint, children }) {
     return (
@@ -139,6 +156,7 @@ export default function AdminUserForm() {
         semester: '1',
         academicYear: '2025-2026',
         department: 'CSE',
+        scope: 'ALL',
     });
 
     const [loadingData, setLoadingData] = useState(isEditMode && !location.state?.user);
@@ -163,6 +181,7 @@ export default function AdminUserForm() {
                 semester: u.semester || '1',
                 academicYear: u.academicYear || '2025-2026',
                 department: u.studentBranch || u.department || 'CSE',
+                scope: u.studentBranch || 'ALL',
             });
             setLoadingData(false);
         } else if (isEditMode) {
@@ -185,6 +204,7 @@ export default function AdminUserForm() {
                             semester: match.semester || '1',
                             academicYear: match.academicYear || '2025-2026',
                             department: match.studentBranch || match.department || 'CSE',
+                            scope: match.studentBranch || 'ALL',
                         });
                     }
                 } catch (err) {
@@ -206,6 +226,7 @@ export default function AdminUserForm() {
 
     const isStudent = role === 'student';
     const isTeacher = role === 'teacher';
+    const isLeadership = role === 'management';
     const activeConfig = ROLE_CONFIGS[role] || ROLE_CONFIGS.student;
     const RoleIcon = activeConfig.icon;
 
@@ -258,6 +279,9 @@ export default function AdminUserForm() {
             payload.academicYear = form.academicYear || '2025-2026';
         } else if (isTeacher) {
             payload.studentBranch = form.department || form.studentBranch || 'CSE';
+        } else if (isLeadership) {
+            // The department an HOD sees; empty = the whole college.
+            payload.studentBranch = form.scope && form.scope !== 'ALL' ? form.scope : '';
         }
 
         try {
@@ -271,6 +295,7 @@ export default function AdminUserForm() {
                 const endpoint = role === 'student' ? '/admin/students' :
                                  role === 'teacher' ? '/admin/teachers' :
                                  role === 'admin'   ? '/admin/admins' :
+                                 role === 'management' ? '/admin/management' :
                                  '/admin/users';
                 await api.post(endpoint, payload);
                 toast.success(`${activeConfig.label} account created successfully!`);
@@ -377,7 +402,7 @@ export default function AdminUserForm() {
                         {!isEditMode && (
                             <div className="space-y-2">
                                 <label className="text-xs font-black uppercase tracking-wider text-slate-700">Select Role</label>
-                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                                     {Object.entries(ROLE_CONFIGS).map(([rKey, rCfg]) => {
                                         const RIcon = rCfg.icon;
                                         const isSelected = role === rKey;
@@ -418,7 +443,7 @@ export default function AdminUserForm() {
                         {/* Form Grid */}
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
                             <FormField 
-                                label={isStudent ? "Roll Number / Student ID" : isTeacher ? "Faculty ID / Username" : "Admin Username"} 
+                                label={isStudent ? "Roll Number / Student ID" : isTeacher ? "Faculty ID / Username" : "Username"} 
                                 icon={User}
                                 required
                                 hint={isStudent ? "e.g. 21A91A0501" : isTeacher ? "e.g. T101 or prof_smith" : "Unique handle"}
@@ -552,6 +577,22 @@ export default function AdminUserForm() {
                                         }}
                                         options={FACULTY_DEPT_OPTIONS}
                                     />
+                                </FormField>
+                            </div>
+                        </div>
+                    )}
+
+                    {isLeadership && (
+                        <div className="bg-white border-2 border-slate-200 rounded-3xl p-6 sm:p-8 shadow-sm space-y-6">
+                            <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+                                <div>
+                                    <h2 className="text-base font-black text-slate-900 uppercase tracking-tight">2. What they can see</h2>
+                                    <p className="text-xs text-slate-500 font-semibold">An HOD sees their own department's classes; an academic director sees the whole college.</p>
+                                </div>
+                            </div>
+                            <div className="max-w-md">
+                                <FormField label="Insights scope" icon={BarChart3} required>
+                                    <SelectInput value={form.scope} onChange={(val) => setDirect('scope', val)} options={LEADERSHIP_SCOPE_OPTIONS} />
                                 </FormField>
                             </div>
                         </div>

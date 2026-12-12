@@ -170,5 +170,53 @@ t('a quiz with no results gives an empty overview, not an error', () => {
   assert.strictEqual(e.totals.students, 0); assert.strictEqual(e.alerts.length, 0);
 });
 
+// ── Teaching meets learning, students, teachers ──
+{
+  const LMID = 'b'.repeat(64);
+  // 8 points: clarity 4,4,3,3,2,2,1,1; students get them right 90,80,70,65,45,40,30,25 % (planted association),
+  // except point U3 (clarity 3) planted low (30%): "explained well, still missed".
+  const levels = [4, 4, 3, 3, 2, 2, 1, 1];
+  const right = [90, 80, 30, 65, 45, 40, 30, 25];
+  const units = levels.map((l, i) => ({ id: `U${i + 1}`, topic: `Topic ${i + 1}`, subtopic: `Point ${i + 1}`, depth: l >= 3 ? 'EXPLAINED' : 'MENTIONED', teacherExample: l === 4 ? 'own example' : null, source: i % 2 ? 'BOTH' : 'SPOKEN', quote: 'q' }));
+  const segments = units.map((u, i) => ({ title: u.topic, unitIds: [u.id], start: i * 300, end: i * 300 + (levels[i] * 120), delivery: i < 2 ? 'DEMO' : 'CONCEPTUAL', time: `${i * 5}:00` }));
+  const lmTL = { title: 'TL lecture', units, segments, teaching: { available: true, overall: 60, dimensions: [{ key: 'clarity', kind: 'judged', percent: 60, pointLevels: units.map((u, i) => ({ id: u.id, level: levels[i] })) }] } };
+  const quiz = { id: 'tl', title: 'TL quiz', createdAt: new Date(NOW - 3 * DAY), createdById: 'tA', createdBy: { name: 'Zara' },
+    questions: units.map(u => Q(u.topic, 'alpha', { lectureSource: { topic: u.topic, unitId: u.id, lectureModelId: LMID } })) };
+  const studs = mk('CSE', '2', 'D', 20);
+  const res = studs.map((st, k) => ({ quizId: 'tl', studentId: st.id, student: st, completedAt: new Date(NOW - 2 * DAY),
+    answers: quiz.questions.map((q, i) => ({ questionIndex: i, selectedOption: k < right[i] / 5 ? 'alpha' : 'beta', isCorrect: k < right[i] / 5, timeTaken: k === 19 ? 2 : 20 })) }));
+  const tl = I.buildTeachingLearning({ quizzes: [quiz], results: res, lectureById: () => lmTL });
+  t('teaching-learning: every point with 5+ students is linked to its rating', () => { assert.strictEqual(tl.points, 8); assert.strictEqual(tl.ratedPoints, 8); });
+  t('teaching-learning: share correct rises with explanation level', () => {
+    const g = tl.groups.clarity.map(x => [x.value, x.understanding]);
+    assert.deepStrictEqual(g, [[1, 28], [2, 43], [3, 48], [4, 85]]);
+  });
+  t('teaching-learning: positive rank correlation between clarity and share correct', () => assert.ok(tl.correlation.clarity > 0.7, String(tl.correlation.clarity)));
+  t('teaching-learning: weakly explained and missed points listed to revisit', () => assert.deepStrictEqual(tl.revisit.map(p => p.unitId).sort(), ['U5', 'U6', 'U7', 'U8']));
+  t('teaching-learning: the planted well-explained-but-missed point is found', () => assert.deepStrictEqual(tl.otherCause.map(p => p.unitId), ['U3']));
+  t('teaching-learning: own example and delivery groups are reported', () => {
+    assert.strictEqual(tl.groups.example.find(x => x.value === true).understanding, 85);
+    assert.ok(tl.groups.delivery.some(x => x.label === 'demo'));
+  });
+
+  // Students: one student planted failing across 3 quizzes; participation against section size.
+  const sq = [0, 1, 2].map(k => ({ id: `s${k}`, title: `S${k}`, createdAt: new Date(NOW - (5 - k) * DAY), createdById: 'tA', createdBy: { name: 'Zara' }, questions: [Q('Sorting'), Q('Sorting')] }));
+  const sres = [];
+  for (const qz of sq) for (const st of studs) { const bad = st.id.endsWith('D0'); sres.push({ quizId: qz.id, studentId: st.id, student: { ...st, name: bad ? 'Ravi K' : st.id, username: st.id }, completedAt: qz.createdAt,
+    answers: qz.questions.map((q, i) => ({ questionIndex: i, selectedOption: bad ? 'beta' : 'alpha', isCorrect: !bad, timeTaken: bad ? 3 : 25 })) }); }
+  const sb = I.buildStudents({ quizzes: sq, results: sres, sectionSizes: { 'CSE 2-D': 25 } });
+  t('students: the planted struggling student is the only one flagged', () => { assert.strictEqual(sb.supportCount, 1); assert.strictEqual(sb.support[0].name, 'Ravi K'); assert.ok(/0% correct over 3 quizzes/.test(sb.support[0].reasons[0])); });
+  t('students: participation = students who took a quiz / registered', () => { const p = sb.participation[0]; assert.strictEqual(p.participation, 80); assert.strictEqual(p.avgPerQuiz, 80); });
+  t('students: fast wrong answers measured', () => assert.strictEqual(sb.speed.fastWrongShare, 5));
+
+  const tb = I.buildTeachers({ quizzes: [quiz, ...quizzes], results: [...res, ...results], lectureById: (id) => (id === LMID ? lmTL : lm) });
+  t('teachers: alphabetical, never sorted by a score', () => assert.deepStrictEqual(tb.map(x => x.name), [...tb.map(x => x.name)].sort()));
+  t('teachers: difficulty mix and time spent by delivery are reported', () => {
+    const z = tb.find(x => x.name === 'Zara');
+    assert.deepStrictEqual(z.difficultyMix, { Easy: 0, Medium: 100, Hard: 0 });
+    assert.ok(z.timeSpent.some(x => x.kind === 'demo'));
+  });
+}
+
 console.log(`\n${pass}/${pass + fail} passed`);
 process.exit(fail ? 1 : 0);

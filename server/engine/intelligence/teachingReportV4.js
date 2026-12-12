@@ -436,7 +436,9 @@ function toClientShape(r) {
     evidence: (c.best || []).map(b => ({ where: b.time || null, quote: b.quote, note: b.topic || null })),
     weakest: (c.weakest || []).map(w => ({ where: w.time || null, topic: w.topic, fix: w.fix })),
     improvement: c.improve || null,
-    levels: c.levels || null
+    levels: c.levels || null,
+    // Per-point final levels (unit id -> 1..4): links how each point was explained to how students answered it.
+    pointLevels: Array.isArray(c.pointLevels) ? c.pointLevels.map(p => ({ id: p.id, level: p.level })) : null
   }));
   const measures = measured.map(c => ({
     key: c.id, label: c.label, kind: 'measured', rating: null, percent: c.value == null ? null : Math.round(100 * c.value),

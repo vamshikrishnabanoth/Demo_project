@@ -9,7 +9,7 @@ import {
     ArrowUpRight, BarChart2, Search, Edit3, Trash2, Ban,
     Plus, X as XIcon, Upload, Award, ArrowUpDown, Eye, Download,
     Briefcase, BookOpen, Mail, Crown, Filter, Layers, RotateCcw,
-    ChevronDown
+    ChevronDown, BarChart3
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -203,14 +203,14 @@ function AdminOverviewTab({ stats, loadingStats, refreshStats, setActiveTab }) {
                             className="admin-stat-card p-5 sm:p-6 cursor-pointer flex flex-col justify-between border-slate-200"
                         >
                             <div className="flex items-center justify-between gap-3">
-                                <span className="admin-pill bg-slate-100 text-slate-800 border-slate-200">System Admins</span>
+                                <span className="admin-pill bg-slate-100 text-slate-800 border-slate-200">Operations</span>
                                 <div className="p-3 rounded-2xl bg-slate-100 text-slate-700 border border-slate-200 shadow-sm">
                                     <Shield size={20} />
                                 </div>
                             </div>
                             <div className="mt-5">
                                 <h2 className="text-3xl sm:text-4xl font-black text-slate-900 italic tracking-tight"><AnimatedCount value={stats.admins} /></h2>
-                                <p className="mt-2 text-[11px] font-bold uppercase tracking-[0.12em] text-slate-500">Administrators</p>
+                                <p className="mt-2 text-[11px] font-bold uppercase tracking-[0.12em] text-slate-500">Records, perks desk, scanners</p>
                             </div>
                         </div>
                     </>
@@ -950,7 +950,9 @@ function AdminTeachersTab() {
 }
 
 // ─── TAB 4: ADMINS DIRECTORY ─────────────────────────────────────────────
-function AdminAdminsTab() {
+// Operations (role 'admin') or Academic Leadership (role 'management') accounts.
+function AdminAdminsTab({ roleKey = 'admin' }) {
+    const leadership = roleKey === 'management';
     const navigate = useNavigate();
     const { user: currentUser } = useContext(AuthContext);
     const { invalidate } = useAdmin();
@@ -970,11 +972,11 @@ function AdminAdminsTab() {
     const fetchAdmins = useCallback(async () => {
         setLoading(true);
         try {
-            const res = await api.get('/admin/admins', { params: { search: search.trim(), status: statusF } });
+            const res = await api.get('/admin/admins', { params: { search: search.trim(), status: statusF, role: roleKey } });
             setAdmins(res.data.admins || []);
         } catch { toast.error('Failed to load system administrators'); }
         finally { setLoading(false); }
-    }, [search, statusF]);
+    }, [search, statusF, roleKey]);
 
     useEffect(() => {
         const timer = setTimeout(() => {
@@ -1018,7 +1020,7 @@ function AdminAdminsTab() {
                         <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500" size={18} />
                         <input
                             type="text"
-                            placeholder="Search administrators..."
+                            placeholder={leadership ? 'Search HODs and directors...' : 'Search operations staff...'}
                             value={search}
                             onChange={(e) => setSearch(e.target.value)}
                             className="w-full pl-11 pr-10 py-3 rounded-2xl border-2 border-slate-300 text-sm font-bold text-[#0f172a] placeholder:text-slate-400 focus:outline-none focus:border-slate-800 focus:ring-2 focus:ring-slate-800/20"
@@ -1073,12 +1075,12 @@ function AdminAdminsTab() {
                                                 <p className="text-xs text-slate-500 font-bold">{a.email || 'No email'}</p>
                                             </div>
                                         </td>
-                                        <td className="p-4"><span className="px-3 py-1 rounded-full bg-[#fff7ed] text-[#ea580c] border border-[#fdba74] text-xs font-black uppercase">SUPER ADMIN</span></td>
+                                        <td className="p-4"><span className="px-3 py-1 rounded-full bg-[#fff7ed] text-[#ea580c] border border-[#fdba74] text-xs font-black uppercase">{leadership ? (a.studentBranch ? `HOD · ${a.studentBranch}` : 'WHOLE COLLEGE') : 'OPERATIONS'}</span></td>
                                         <td className="p-4"><StatusBadge suspended={a.isSuspended} online={a.isOnline} /></td>
                                         <td className="p-4 text-center">
                                             <div className="flex items-center justify-center gap-2 min-w-[120px] shrink-0">
                                                 <button 
-                                                    onClick={() => navigate(`/admin/users/${a.id}/edit`, { state: { user: a, defaultRole: 'admin' } })} 
+                                                    onClick={() => navigate(`/admin/users/${a.id}/edit`, { state: { user: a, defaultRole: roleKey } })} 
                                                     className="p-2.5 rounded-xl border-2 border-indigo-300 bg-indigo-100 text-indigo-700 hover:bg-indigo-200 hover:border-indigo-400 transition-all duration-150 cursor-pointer flex items-center justify-center w-9 h-9 shrink-0" 
                                                     title="Edit Administrator Details"
                                                     aria-label="Edit Administrator Details"
@@ -1323,7 +1325,7 @@ function AdminDirectoryTab() {
                         onChange={(value) => { setRoleFilter(value); setPage(1); }}
                         ariaLabel="Filter users by role"
                         placeholder="All Roles"
-                        options={[{ value: 'all', label: 'All Roles' }, { value: 'student', label: 'Student' }, { value: 'teacher', label: 'Teacher' }, { value: 'admin', label: 'Admin' }]}
+                        options={[{ value: 'all', label: 'All Roles' }, { value: 'student', label: 'Student' }, { value: 'teacher', label: 'Teacher' }, { value: 'admin', label: 'Operations' }, { value: 'management', label: 'Academic Leadership' }]}
                     />
                     <CustomSelect
                         className="w-full sm:w-40 shrink-0"
@@ -1486,7 +1488,7 @@ export default function AdminDashboard() {
                         </button>
                         <button
                             onClick={() => {
-                                const targetRole = activeTab === 'teachers' ? 'teacher' : activeTab === 'admins' ? 'admin' : 'student';
+                                const targetRole = activeTab === 'teachers' ? 'teacher' : activeTab === 'admins' ? 'admin' : activeTab === 'management' ? 'management' : 'student';
                                 navigate(`/admin/users/new?role=${targetRole}`);
                             }}
                             className="flex items-center gap-2.5 px-6 py-3.5 rounded-2xl bg-[#ea580c] hover:bg-[#c2410c] text-white text-xs font-black uppercase tracking-wider transition-all shadow-sm border-2 border-[#ea580c] cursor-pointer active:scale-95"
@@ -1546,8 +1548,21 @@ export default function AdminDashboard() {
                         }`}
                     >
                         <Shield size={18} className={activeTab === 'admins' ? 'text-white' : 'text-purple-600'} />
-                        <span>Admins</span>
+                        <span>Operations</span>
                         <span className={`px-2.5 py-0.5 rounded-full text-xs font-black border ${activeTab === 'admins' ? 'bg-white/20 text-white border-white/50' : 'bg-[#fff7ed] text-[#ea580c] border-[#ea580c]'}`}>{stats.admins || 0}</span>
+                    </button>
+
+                    <button
+                        onClick={() => setActiveTab('management')}
+                        className={`px-6 py-3.5 rounded-2xl text-xs font-black uppercase tracking-wider flex items-center gap-2.5 transition-all duration-200 cursor-pointer whitespace-nowrap border-2 ${
+                            activeTab === 'management'
+                                ? 'bg-[#ea580c] text-white border-[#ea580c] shadow-md scale-[1.02]'
+                                : 'bg-white text-[#0f172a] border-slate-300 hover:bg-slate-100 font-extrabold'
+                        }`}
+                    >
+                        <BarChart3 size={18} className={activeTab === 'management' ? 'text-white' : 'text-purple-600'} />
+                        <span>Academic Leadership</span>
+                        <span className={`px-2.5 py-0.5 rounded-full text-xs font-black border ${activeTab === 'management' ? 'bg-white/20 text-white border-white/50' : 'bg-[#fff7ed] text-[#ea580c] border-[#ea580c]'}`}>{stats.management || 0}</span>
                     </button>
 
                     <button
@@ -1579,7 +1594,11 @@ export default function AdminDashboard() {
                     )}
 
                     {activeTab === 'admins' && (
-                        <AdminAdminsTab />
+                        <AdminAdminsTab roleKey="admin" />
+                    )}
+
+                    {activeTab === 'management' && (
+                        <AdminAdminsTab roleKey="management" />
                     )}
 
                     {activeTab === 'directory' && (

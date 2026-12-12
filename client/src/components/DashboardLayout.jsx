@@ -182,23 +182,29 @@ export default function DashboardLayout({ children, role }) {
         { name: 'History',     path: '/history',           icon: History },
         { name: 'Profile',     path: '/profile',           icon: User },
     ];
+    // Academic leadership (HOD, academic director): the Insights dashboard only.
+    const managementLinks = [
+        { name: 'Insights', path: '/insights', icon: BarChart3 },
+        { name: 'Profile',  path: '/profile',  icon: User },
+    ];
     const adminLinks = [
         { name: 'Dashboard', path: '/admin-dashboard', icon: LayoutDashboard },
-        { name: 'Insights',  path: '/insights',        icon: BarChart3 },
         { name: 'Profile',   path: '/profile',         icon: User },
     ];
 
     const links =
         role === 'teacher' ? teacherLinks :
         role === 'student' ? studentLinks :
-        role === 'admin'   ? adminLinks   : [];
+        role === 'admin'   ? adminLinks   :
+        role === 'management' ? managementLinks : [];
 
     const homeUrl =
         role === 'teacher' ? '/teacher-dashboard' :
-        role === 'admin'   ? '/admin-dashboard'   : '/student-dashboard';
+        role === 'admin'   ? '/admin-dashboard'   :
+        role === 'management' ? '/insights' : '/student-dashboard';
 
     return (
-        <div className={`${role === 'admin' || role === 'teacher' ? 'workspace-staff' : ''} min-h-screen w-full max-w-full overflow-x-hidden bg-[var(--bg-primary)] text-[var(--text-primary)] flex flex-col transition-colors duration-500 relative`}>
+        <div className={`${role === 'admin' || role === 'teacher' || role === 'management' ? 'workspace-staff' : ''} min-h-screen w-full max-w-full overflow-x-hidden bg-[var(--bg-primary)] text-[var(--text-primary)] flex flex-col transition-colors duration-500 relative`}>
             <CinematicBackground />
 
             {/* ── TOP NAVBAR ──────────────────────────────────────────────── */}
@@ -407,7 +413,7 @@ export default function DashboardLayout({ children, role }) {
                                         </div>
                                         <div className="min-w-0 flex-1">
                                             <p className="text-xs font-black text-slate-900 truncate">{user?.name || user?.username || 'STUDENT'}</p>
-                                            <p className="text-[9px] font-black uppercase tracking-widest text-slate-500">{role === 'admin' ? 'ADMIN' : (role || 'STUDENT')}</p>
+                                            <p className="text-[9px] font-black uppercase tracking-widest text-slate-500">{role === 'admin' ? 'OPERATIONS' : role === 'management' ? 'ACADEMIC LEADERSHIP' : (role || 'STUDENT')}</p>
                                         </div>
                                     </Link>
                                 </div>
