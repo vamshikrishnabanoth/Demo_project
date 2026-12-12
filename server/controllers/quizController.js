@@ -5864,6 +5864,7 @@ exports.replaceQuestion = async (req, res) => {
 
 /** Which teaching report the product serves: v4 (rubric levels judged by two model families) unless
  *  TEACHING_SCORE_VERSION=v2 asks for the measured-only report. */
+const TEACHING_REV = '2026-12-12';
 function teachingVersion() { return process.env.TEACHING_SCORE_VERSION === 'v2' ? 'teaching-v2' : 'teaching-v4'; }
 
 /** Teaching report: computed once per calibrated reading, then cached on the lecture model. When the v4 judges are
@@ -5871,7 +5872,8 @@ function teachingVersion() { return process.env.TEACHING_SCORE_VERSION === 'v2' 
 const teachingInFlight = new Map();
 async function ensureTeaching(lm) {
     const want = teachingVersion();
-    if (lm.teaching && lm.teaching.version === want && !lm.teaching.pending) return lm.teaching;
+    // TEACHING_REV: a saved report from before the 12 Dec judging changes (third judge, structure rules) is recomputed.
+    if (lm.teaching && lm.teaching.version === want && !lm.teaching.pending && (want !== 'teaching-v4' || lm.teaching.rev === TEACHING_REV)) return lm.teaching;
     if (!teachingInFlight.has(lm.id)) {
         teachingInFlight.set(lm.id, (async () => {
             try { await lectureModel.ensureCalibrated(lm); } catch (_) {}
@@ -5887,6 +5889,7 @@ async function ensureTeaching(lm) {
                     // Saved only when both judges answered: a one-judge report moves by ~10 points between runs, so it
                     // is shown now and the next request tries for two judges (11 Dec).
                     if ((r.judges || []).length >= 2) {
+                        t.rev = TEACHING_REV;
                         lm.teaching = t;
                         try { lectureModel.saveModel && lectureModel.saveModel(lm); } catch (_) {}
                     }
