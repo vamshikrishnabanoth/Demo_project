@@ -189,7 +189,11 @@ function buildOverview({ quizzes, results, now = Date.now(), weeks = 12 }) {
       const runs = [...new Set(rs.map(r => r.quizId))];
       const latest = runs.map(id => quizById.get(id)).filter(Boolean).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))[0] || {};
       const secs = new Set(rs.filter(r => r.group).map(r => r.group)).size;
+      const qObj = questionsOf(latest)[qi] || {};
+      const optText = (Array.isArray(qObj.options) ? qObj.options : [])[Number(opt)];
       alerts.push({ kind: 'misconception', severity: 'medium', quizId: latest.id || runs[0], questionIndex: qi, topic: rs[0].topic,
+        share: Math.round(100 * xs.length / rs.length), question: String(qObj.questionText || qObj.question || '').slice(0, 300),
+        wrongOption: optText == null ? null : (typeof optText === 'string' ? optText : optText.text || String(optText)),
         text: `${Math.round(100 * xs.length / rs.length)}% chose option ${String.fromCharCode(65 + Number(opt))} on question ${qi + 1} of "${latest.title || 'a quiz'}" (${rs[0].topic})${runs.length > 1 ? `, across ${runs.length} runs in ${secs} section${secs === 1 ? '' : 's'}` : ''}: one shared mistake.` });
     }
   }
@@ -409,7 +413,8 @@ function buildTeachingLearning({ quizzes, results, lectureById = () => null }) {
   const lms = new Map();
   const lmOf = (id) => { if (!lms.has(id)) lms.set(id, lectureById(id) || null); return lms.get(id); };
   const points = [];
-  for (const [k, rs] of groupBy(rows, r => `${r.lmId}#${r.unitId}`)) {
+  // One point per lecture point and teacher (two teachers may use the same lecture with their own classes).
+  for (const [k, rs] of groupBy(rows, r => `${r.lmId}#${r.unitId}#${r.teacherId || ''}`)) {
     const m = measure(rs);
     if (!m.enough) continue;
     const [lmId, unitId] = k.split('#');
@@ -423,7 +428,7 @@ function buildTeachingLearning({ quizzes, results, lectureById = () => null }) {
       return p && p.level != null ? Number(p.level) : null;
     };
     points.push({
-      lectureId: lmId, lecture: lm.title || null, unitId, teacher: rs[0].teacher, topic: (unit && unit.topic) || rs[0].topic, subtopic: (unit && unit.subtopic) || rs[0].subtopic,
+      lectureId: lmId, lecture: lm.title || null, unitId, teacherId: rs[0].teacherId, teacher: rs[0].teacher, topic: (unit && unit.topic) || rs[0].topic, subtopic: (unit && unit.subtopic) || rs[0].subtopic,
       time: seg ? seg.time || null : null, delivery: seg ? seg.delivery || null : null,
       minutes: seg && Number.isFinite(seg.start) && Number.isFinite(seg.end) ? Math.round((seg.end - seg.start) / 6) / 10 : null,
       depth: unit ? unit.depth || null : null, example: Boolean(unit && unit.teacherExample), shown: unit ? unit.source === 'BOTH' : null,
@@ -460,7 +465,13 @@ function buildTeachingLearning({ quizzes, results, lectureById = () => null }) {
   // point that students still missed (look elsewhere: prerequisites, the question, practice).
   const revisit = rated.filter(p => p.clarity <= 2.5 && p.understanding < 50).sort((a, b) => a.understanding - b.understanding).slice(0, 10);
   const otherCause = rated.filter(p => p.clarity >= 3 && p.understanding < 50).sort((a, b) => a.understanding - b.understanding).slice(0, 10);
-  return { points: points.length, ratedPoints: rated.length, groups, correlation: corr, correlationN: corrN, revisit, otherCause,
+  // Per teacher, in one sentence: points they explained clearly (level 3-4) vs briefly (1-2), share correct on each.
+  const byTeacher = [...groupBy(rated, p => p.teacher || 'Unknown').entries()].map(([name, ps]) => {
+    const avg = (xs) => (xs.length ? Math.round(xs.reduce((n, p) => n + p.understanding, 0) / xs.length) : null);
+    const clear = ps.filter(p => p.clarity >= 3), brief = ps.filter(p => p.clarity < 3);
+    return { teacher: name, points: ps.length, clear: avg(clear), clearPoints: clear.length, brief: avg(brief), briefPoints: brief.length };
+  }).sort((a, b) => a.teacher.localeCompare(b.teacher));
+  return { points: points.length, ratedPoints: rated.length, groups, correlation: corr, correlationN: corrN, revisit, otherCause, byTeacher,
     note: 'Each taught point counts once. Points with fewer than 5 students are left out. An association across points, not proof that one causes the other.' };
 }
 

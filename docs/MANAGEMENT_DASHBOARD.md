@@ -28,19 +28,23 @@ Operations creates Academic Leadership accounts from the admin dashboard (new **
 | Teachers see only their own quizzes | `routes/insights.js` filters `createdById = me` for teachers |
 | Read-only | No endpoint writes anything; no new table or migration |
 
-## 2. Screens
+## 2. Screens (simplified 12 Dec: few views, plain sentences)
 
-| Tab | Shows |
+**Academic Leadership**
+| View | Answers |
 |---|---|
-| **Overview** | Totals; **alerts** (a topic below 40% in 2+ sections, a section that dropped 15+ points over its last 3 quizzes, one wrong option chosen by 40%+ = a shared mistake, a section with no quiz in 21 days); sections with a 12-week sparkline; the **section × topic map**; the 10 hardest topics |
-| **Topic search** | Type "deadlock": every class that taught it, who and when, **how it was taught** (lecture segments with time and delivery: demo, conceptual or example; points with depth and the teacher's own words), how each section answered, and the teaching summary |
-| **Compare sections** | The same quiz across sections, per topic, with facts from the lecture readings (minutes spent on the topic, stated only when they differ) |
-| **Question insight** | Per question: share correct, separation (top 27% minus bottom 27%), how often each option was picked; flags for a likely wrong key (weaker students did better), an option nobody picks, and a topic most students missed |
-| **Teaching → learning** | Each question names the lecture point it came from, and the teaching report rated how that point was explained. So, per point: explanation level (clarity, examples, depth 1–4), depth, delivery (demo or conceptual), the teacher's own example, and said or shown, against the share of students correct. It shows a rank correlation (labelled indicative below 20 points) and two lists: *revisit the explanation* (weakly explained and missed) and *explained well, still missed* (look at prerequisites, practice or the question). It shows an association, not proof of cause |
-| **Students** | Participation per section (registered vs took a quiz), students who may need support (3+ quizzes and under 40% overall, or falling 20+ points), each with their weakest topics, and the share of answers that were wrong and given in under 5 seconds (guessing) |
-| **Teachers** | One profile per teacher, **alphabetical, never ranked**: lectures, quizzes, sections, students, share correct, delivery score parts (first vs latest lecture), how teaching time was spent (code, conceptual, example), checks for understanding, pace, quiz difficulty mix (easy quizzes raise marks), and topics |
-| **Lectures & teaching** | Each lecture by date: teaching report (summary or full) and how students answered each topic |
-| **Trends** | Weekly share correct, overall and per section. Before/after exams and morning/evening need the exam calendar and timetable, which aren't in the system yet |
+| **Overview** | 4 numbers (students who took quizzes and the share of registered students, quizzes, answers correct, students who may need support); **Needs attention** (a topic weak in 2+ sections, a section dropping, a section with no quiz in 21 days); **Sections** (took part, answers correct, last 4 weeks up/steady/down, students needing support); the 5 hardest topics |
+| **Teachers** | One card per teacher, alphabetical: teaching score and students correct; strongest and weakest part of teaching; *"points explained clearly were X% correct, points explained briefly Y%"*; a note when most quiz questions were Easy; topics on demand |
+| **Find a topic** | Who taught it, when, how (lecture minutes, depth, the teacher's words), and how each section answered |
+
+**Teacher (My Classes)**
+| View | Answers |
+|---|---|
+| **What to do next** | Topics to revisit (under 50%); common wrong answers (the question and the wrong option most students chose); points to go over again (*explained briefly and missed*: explain again; *explained clearly, still missed*: practice or a worked example); students who may need help, with their weakest topics |
+| **My lectures** | Each lecture's full teaching report and how students answered each topic |
+| **Check my questions** | Per question: share correct, which options were picked, warnings only where needed (a likely wrong key, an option nobody picks) |
+
+The server still computes section comparisons, weekly trends and correlations (`/api/insights/compare`, `overview.trend`, `teaching-learning.groups`) for the paper; they are not shown on screen.
 
 ## 3. Architecture
 
