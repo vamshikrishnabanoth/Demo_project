@@ -117,6 +117,14 @@ function pointPrompt(batch, type) {
  *  did not move when the outline and recap were removed). Each check is judged on its own slice of the lecture:
  *  the opening, the closing, the moments where the teacher moves from one core topic to the next, and the order. */
 const OPEN_WORDS = 600, BOUNDARY_WORDS = 70, MAX_BOUNDARIES = 6;
+const STOP = new Set('about above after again also because before being between both could does doing during each every from have here into just like more most much only other over same should some such than that their them then there these they this those through under very what when where which while will with would your introduction basics overview part using used concept concepts example examples'.split(' '));
+/** Content words, cut to a 5-letter stem so "insertion"/"inserting" and "nodes"/"node" match. */
+function contentWords(t) { return norm(t).split(' ').filter(w => w.length >= 4 && !STOP.has(w)).map(w => w.slice(0, 5)); }
+/** How many different core points a quote names. */
+function pointsNamed(quote, keywords) {
+  const q = new Set(contentWords(quote));
+  return (keywords || []).filter(ks => ks.some(k => q.has(k))).length;
+}
 function structureSlices(lm, points) {
   const speech = (lm.blocks || []).filter(b => b.source === 'SPEECH');
   const all = speech.map(b => b.text).join(' ').split(/\s+/).filter(Boolean);
@@ -139,14 +147,20 @@ function structureSlices(lm, points) {
   const step = Math.max(1, cands.length / MAX_BOUNDARIES);
   const boundaries = cands.length <= MAX_BOUNDARIES ? cands : Array.from({ length: MAX_BOUNDARIES }, (_, i) => cands[Math.floor(i * step)]);
   const order = points.map((p, i) => `${i + 1}. ${p.topic} / ${p.subtopic}`);
-  return { open, close, boundaries, order };
+  // Words that name each core point (title words excluded: naming the lecture's own topic is not an outline).
+  const titleWords = new Set(contentWords(lm.title || ''));
+  const raw = points.map(p => [...new Set(contentWords(`${p.topic} ${p.subtopic}`))].filter(w => !titleWords.has(w)));
+  // A word shared by most points ("resources" in a Banker's lecture, "fundamentals" in every topic name) names none of them.
+  const freq = new Map(); raw.forEach(ks => ks.forEach(w => freq.set(w, (freq.get(w) || 0) + 1)));
+  const keywords = raw.map(ks => ks.filter(w => raw.length < 4 || freq.get(w) <= raw.length / 2));
+  return { open, close, boundaries, order, keywords };
 }
 
 function structurePrompt(slices) {
   const b = slices.boundaries.map((x, i) => `B${i + 1} (from "${x.from}" to "${x.to}"): """${x.text}"""`).join('\n\n');
   return `Opening of the lecture: """${slices.open}"""\n\nClosing of the lecture: """${slices.close}"""\n\n${b ? `Moments where the teacher moves to a new topic:\n${b}\n\n` : ''}Order in which the core points were taught:\n${slices.order.join('\n')}\n\nYou are a trained classroom observer judging the ORGANISATION of this lecture (speech recognition may misspell words: ignore spelling and filler). Answer each check separately and strictly:
-- "outline": does the OPENING look FORWARD over this lecture: what it will cover or what students will be able to do (more than just naming the topic)? Quote it (8-25 words copied exactly from the opening).
-- "recap": does the CLOSING look BACK and restate two or more points already taught in this lecture? A sentence about what comes next, a demo step, or "that's all for today" is NOT a recap; if the recording ends mid-explanation there is no recap. Quote it (8-25 words copied exactly from the closing).
+- "outline": does the OPENING look FORWARD over this lecture by naming at least one specific part it will cover or what students will be able to do (more than just naming the topic)? "This will be a long lecture, I will teach you a bunch of things" or "let's start with X" is NOT an outline. Quote it (8-25 words copied exactly from the opening).
+- "recap": does the CLOSING look BACK and restate, by name, two or more points already taught in this lecture? A sentence about what comes next, a demo step, or "that's all for today" is NOT a recap; if the recording ends mid-explanation there is no recap. Quote it (8-25 words copied exactly from the closing).
 - "transitions": for each B, does the teacher signal the move, by linking back to what was just covered or announcing what comes next and why? Quote the signal (copied exactly from that B).
 - "order": rate the order of the core points 1-4: 1 = jumps around, ideas used before they are taught; 2 = some jumps; 3 = mostly logical; 4 = builds step by step, every prerequisite before it is used. Name the worst jump if any.
 - "fix": the single most useful change to the organisation (under 25 words).
@@ -157,19 +171,26 @@ Return {"outline":{"present":false,"quote":""},"recap":{"present":false,"quote":
 function structureChecks(data, slices) {
   if (!data || typeof data !== 'object') return null;
   const yes = (x, text) => !!(x && x.present && x.quote && quoteInExcerpt(x.quote, text));
-  const outline = yes(data.outline, slices.open);
+  // 12 Dec: a borderline opening ("this lecture will be long, I'll teach a bunch of things") was an outline in one run
+  // and not in the next, moving structure 31 <-> 59 on the same lecture. Code now decides what the quote must contain:
+  // an outline names at least one specific part beyond the lecture's title; a recap restates at least two taught points.
+  const kw = slices.keywords;
+  const outline = yes(data.outline, slices.open) && (!kw || pointsNamed(data.outline.quote, kw) >= 1);
   // A judge sometimes accepts a forward-looking line ("next we are going to...") as a recap: such a quote counts only
   // when it also looks back (8 Dec, C05: a recording that ends mid-demo was credited with a recap).
-  const FORWARD = /\b(next|going to|gonna|will|let'?s (start|begin|move|see))\b/i;
+  // Only phrases about a LATER class count as looking forward; a plain "will" inside a restated step ("maximum resources
+  // will be given") does not (12 Dec, F11: that word flipped a real recap between yes and no).
+  const FORWARD = /\b(next (class|lecture|session|video|time|topic|day|week)|in the next|next,? we|we('ll| will) (see|learn|cover|discuss|study|do|start)|tomorrow|upcoming|going to|gonna|let'?s (start|begin|move|see))\b/i;
   const BACK = /\b(we (saw|learn[te]d?|covered|discussed|studied|understood|did)|recap|summar|so far|to conclude|in conclusion|today we|what we|we have (seen|learn[te]d?|covered|discussed))/i;
-  const recap = yes(data.recap, slices.close) && !(FORWARD.test(data.recap.quote) && !BACK.test(data.recap.quote));
+  const recap = yes(data.recap, slices.close) && !(FORWARD.test(data.recap.quote) && !BACK.test(data.recap.quote))
+    && (!kw || pointsNamed(data.recap.quote, kw) >= 2);
   const tr = Array.isArray(data.transitions) ? data.transitions : [];
   const signposted = slices.boundaries.map((bd, i) => { const t = tr.find(x => Number(x && x.b) === i + 1); return !!(t && t.signposted && t.quote && quoteInExcerpt(t.quote, bd.text)); });
   const orderLevel = clampLevel(data.order && data.order.level);
   if (orderLevel == null && !data.outline && !data.recap) return null;
   return {
     outline, recap, outlineQuote: outline ? data.outline.quote : '', recapQuote: recap ? data.recap.quote : '',
-    transitions: slices.boundaries.length ? signposted.filter(Boolean).length / slices.boundaries.length : null,
+    transitions: slices.boundaries.length ? signposted.filter(Boolean).length / slices.boundaries.length : null, signposted,
     transitionQuote: (tr.find((t, i) => signposted[Number(t && t.b) - 1]) || {}).quote || '',
     order: orderLevel, orderProblem: String((data.order && data.order.problem) || '').slice(0, 200), fix: String(data.fix || '').slice(0, 200)
   };
@@ -177,9 +198,9 @@ function structureChecks(data, slices) {
 
 /** Structure score = mean of the available checks: outline (0/1), recap (0/1), share of signposted transitions, order level value. */
 function structureScore(c) {
-  const parts = [c.outline ? 1 : 0, c.recap ? 1 : 0];
+  const parts = [Number(c.outline) || 0, Number(c.recap) || 0];
   if (c.transitions != null) parts.push(c.transitions);
-  if (c.order != null) parts.push(LEVEL_VALUE[c.order] / 100);
+  if (c.order != null) { const lo = Math.floor(c.order), hi = Math.ceil(c.order); parts.push((LEVEL_VALUE[lo] + (LEVEL_VALUE[hi] - LEVEL_VALUE[lo]) * (c.order - lo)) / 100); }
   return 100 * parts.reduce((s, x) => s + x, 0) / parts.length;
 }
 
@@ -291,19 +312,47 @@ function dimensionFromPoints(dim, points, perJudge, tieRatings = null) {
   };
 }
 
-async function structureDim(lm, points, judges) {
+async function structureDim(lm, points, judges, tieBreaker = null) {
   const slices = structureSlices(lm, points);
   const prompt = structurePrompt(slices);
-  const rs = (await Promise.all(judges.map(async (j) => {
-    for (let attempt = 0; attempt < 2; attempt++) { try { const r = await j(prompt, SYS, 2000); const c = structureChecks(r.data, slices); if (c) return c; } catch (_) { /* retry once */ } }
+  const families = [];
+  const ask = async (j) => {
+    // 3500 tokens: with 2000 the reasoning model sometimes spent them all thinking and returned no answer (12 Dec, D01).
+    for (let attempt = 0; attempt < 2; attempt++) { try { const r = await j(prompt, SYS, 3500); const c = structureChecks(r.data, slices); if (c) { families.push(r.family); return c; } } catch (_) { /* retry once */ } }
     return null;
-  }))).filter(Boolean);
+  };
+  const rs = (await Promise.all(judges.map(ask))).filter(Boolean);
   if (!rs.length) return null;
+  // Two judges that split on any check (outline, recap, a topic change) or are 2+ apart on order: a third judge is
+  // asked and each check takes the majority (order: the median). A split that no third judge settles counts half.
+  let third = null;
+  // Only one judge answered: the third judge gives the second opinion, so one misquote cannot decide structure alone.
+  if (rs.length === 1 && process.env.TEACHING_V4_TIE !== 'off') {
+    const extra = await ask(tieBreaker || defaultTieBreaker(families)).catch(() => null);
+    if (extra) { rs.push(extra); rs.tieUsed = true; }
+  }
+  const splits = rs.length === 2 && (rs[0].outline !== rs[1].outline || rs[0].recap !== rs[1].recap
+    || (rs[0].signposted || []).some((x, i) => x !== (rs[1].signposted || [])[i])
+    || (rs[0].order != null && rs[1].order != null && Math.abs(rs[0].order - rs[1].order) >= 2));
+  // (The tie-breaker never votes twice: when it already gave the second opinion, a split counts half.)
+  if (splits && !rs.tieUsed && process.env.TEACHING_V4_TIE !== 'off') {
+    const tb = tieBreaker || defaultTieBreaker(families);
+    third = await ask(tb).catch(() => null);
+  }
+  const votes = third ? [...rs, third] : rs;
+  const vote = (get) => { const v = votes.map(get); const yes = v.filter(Boolean).length; return votes.length === 3 ? (yes >= 2 ? 1 : 0) : yes / v.length; };
+  const nB = slices.boundaries.length;
+  const ords = votes.map(r => r.order).filter(x => x != null).sort((a, b) => a - b);
+  const consensus = {
+    outline: vote(r => r.outline), recap: vote(r => r.recap),
+    transitions: nB ? Array.from({ length: nB }, (_, i) => vote(r => (r.signposted || [])[i])).reduce((s, x) => s + x, 0) / nB : null,
+    order: !ords.length ? null : (ords.length === 3 ? ords[1] : ords.reduce((s, x) => s + x, 0) / ords.length)
+  };
   const scores = rs.map(structureScore);
-  const score = scores.reduce((s, x) => s + x, 0) / scores.length;
-  const share = (k) => rs.filter(r => r[k]).length;
-  const tr = rs.map(r => r.transitions).filter(x => x != null);
-  const ord = rs.map(r => r.order).filter(x => x != null);
+  const score = structureScore(consensus);
+  const share = (k) => (consensus[k] >= 1 ? rs.length : consensus[k] <= 0 ? 0 : 1);
+  const tr = consensus.transitions != null ? [consensus.transitions] : [];
+  const ord = consensus.order != null ? [consensus.order] : [];
   const outlineQ = (rs.find(r => r.outlineQuote) || {}).outlineQuote, recapQ = (rs.find(r => r.recapQuote) || {}).recapQuote;
   const trQ = (rs.find(r => r.transitionQuote) || {}).transitionQuote;
   const say = (n) => n === rs.length ? 'yes' : n === 0 ? 'no' : 'judges split';
@@ -320,7 +369,8 @@ async function structureDim(lm, points, judges) {
     },
     reason: `Outline at the start: ${say(share('outline'))}. Recap at the end: ${say(share('recap'))}. ${tr.length ? `Topic changes signposted: ${pct(100 * tr.reduce((s, x) => s + x, 0) / tr.length)}% of ${slices.boundaries.length}. ` : ''}${ord.length ? `Order of points: level ${Math.round(ord.reduce((s, x) => s + x, 0) / ord.length)} of 4.` : ''}`,
     best: [outlineQ && { time: null, topic: 'Outline', quote: outlineQ }, recapQ && { time: null, topic: 'Recap', quote: recapQ }, trQ && { time: null, topic: 'Transition', quote: trQ }].filter(Boolean).slice(0, 2),
-    weakest: [], improve: score < 100 ? (missing[0] || rs.map(r => r.orderProblem || r.fix).find(Boolean) || null) : null
+    weakest: [], improve: score < 100 ? (missing[0] || rs.map(r => r.orderProblem || r.fix).find(Boolean) || null) : null,
+    tieBreaker: third ? (families[families.length - 1] || 'third judge') : null
   };
 }
 
@@ -348,7 +398,7 @@ async function teachingReportV4(lm, opts = {}, deps = {}) {
     }
   }
   const quality = POINT_DIMS.map(d => dimensionFromPoints(d, points, perJudge, tieRatings)).filter(Boolean);
-  const struct = await structureDim(lm, points, judges);
+  const struct = await structureDim(lm, points, judges, deps.tieBreaker || null);
   const keepV3 = base.components.filter(c => ['coverage', 'material', 'pace', 'checks'].includes(c.id));
   const components = [...quality, struct, ...keepV3].filter(Boolean);
   // 8 Dec: the headline score is the plain mean of the four judged teaching dimensions only. Pace, coverage, material
@@ -407,4 +457,4 @@ function toClientShape(r) {
   };
 }
 
-module.exports = { _internal: { defaultJudges, structurePrompt, SYS }, toClientShape, teachingReportV4, corePoints, lectureType, quoteInExcerpt, evidenced, dimensionFromPoints, structureSlices, structureChecks, structureScore, RUBRIC, LEVEL_VALUE };
+module.exports = { _internal: { defaultJudges, structurePrompt, structureDim, SYS }, toClientShape, teachingReportV4, corePoints, lectureType, quoteInExcerpt, evidenced, dimensionFromPoints, structureSlices, structureChecks, structureScore, RUBRIC, LEVEL_VALUE };

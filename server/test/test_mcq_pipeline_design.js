@@ -967,7 +967,7 @@ const ang = (type, difficulty) => ({ type, difficulty, focus: `${type} ${difficu
   await test('D59', 'teaching v4 structure: four quoted checks, signposted topic changes, and a 100 teaching score only when everything is level 4', async () => {
     const v4 = require('../engine/intelligence/teachingReportV4');
     const body = (i) => `now that we have seen topic ${i - 1} we need topic ${i} because the teacher explains why it works step by step ${'and then we trace it on the board with an example '.repeat(3)}`;
-    const units = [0, 1, 2, 3].map(i => ({ id: 'U' + i, importance: 'CORE', source: 'SPOKEN', topic: 'T' + i, statement: 's' + i, blocks: ['B' + (i + 1)] }));
+    const units = [0, 1, 2, 3].map(i => ({ id: 'U' + i, importance: 'CORE', source: 'SPOKEN', topic: 'T' + i, subtopic: ['nodes store data', 'pointers', 'traversal', 'insertion'][i], statement: 's' + i, blocks: ['B' + (i + 1)] }));
     const blocks = [{ id: 'B0', source: 'SPEECH', start: 0, text: 'today you will learn how linked lists store data and why insertion is cheap compared with arrays' },
       ...units.map((u, i) => ({ id: 'B' + (i + 1), source: 'SPEECH', start: (i + 1) * 60, text: body(i) })),
       { id: 'B5', source: 'SPEECH', start: 400, text: 'to recap we saw nodes pointers traversal and insertion and why each one matters' }];
@@ -1037,6 +1037,24 @@ const ang = (type, difficulty) => ({ type, difficulty, focus: `${type} ${difficu
     tieAsked = 0;
     await v4.teachingReportV4(lm, {}, { judges: [judgeAt(2, 'a'), judgeAt(3, 'b')], tieBreaker: tie, v3: v3deps });
     assert.strictEqual(tieAsked, 0);
+  });
+
+  await test('D62', 'teaching v4 structure: a vague opening is not an outline, a recap must name two taught points, and split judges go to a third', async () => {
+    const v4 = require('../engine/intelligence/teachingReportV4');
+    const units = [0, 1, 2].map(i => ({ id: 'U' + i, importance: 'CORE', source: 'SPOKEN', topic: 'T' + i, subtopic: ['node structure', 'traversal', 'search'][i], statement: 's', blocks: ['B' + (i + 1)] }));
+    const open = 'this lecture will be super long because i am going to teach you a bunch of things so let us get started with linked lists';
+    const close = 'so we covered node structure and traversal and search today and next lecture we will do insertion';
+    const blocks = [{ id: 'B0', source: 'SPEECH', start: 0, text: open }, ...units.map((u, i) => ({ id: 'B' + (i + 1), source: 'SPEECH', start: 60 * (i + 1), text: 'explaining the point in detail with words '.repeat(5) })), { id: 'B9', source: 'SPEECH', start: 400, text: close }];
+    const lm = { ok: true, title: 'Linked lists', units, blocks };
+    const sl = v4.structureSlices(lm, v4.corePoints(lm));
+    const vague = v4.structureChecks({ outline: { present: true, quote: 'this lecture will be super long because i am going to teach you a bunch of things' }, recap: { present: true, quote: 'so we covered node structure and traversal and search today' }, order: { level: 4 } }, sl);
+    assert.strictEqual(vague.outline, false, 'names nothing beyond the title'); assert.strictEqual(vague.recap, true, 'names three taught points');
+    const oneRecap = v4.structureChecks({ recap: { present: true, quote: 'so we covered node structure today and next lecture' }, order: { level: 3 } }, sl);
+    assert.strictEqual(oneRecap.recap, false, 'a recap must restate two or more points');
+    // Two judges split on the recap: the third decides by majority (not 0.5 one run and 1 the next).
+    const ans = (recap) => async () => ({ family: 'f', data: { outline: { present: false }, recap: recap ? { present: true, quote: 'so we covered node structure and traversal and search today' } : { present: false }, transitions: [], order: { level: 3 } } });
+    const d = await v4._internal.structureDim(lm, v4.corePoints(lm), [ans(true), ans(false)], ans(true));
+    assert.strictEqual(d.checks.recap, 'yes'); assert.ok(d.tieBreaker);
   });
 
   const failed = results.filter(r => !r.ok);
